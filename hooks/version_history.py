@@ -1,4 +1,4 @@
-"""MkDocs build hook: extract Git/Gitea version history and pre-rendered HTML for client-side diffing."""
+"""MkDocs build hook: extract Git/Gitea version history, pre-rendered HTML, and historical image assets."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import hashlib
 import json
 import logging
 import os
+import posixpath
 import re
 import subprocess
 from datetime import datetime, timezone
@@ -19,6 +20,9 @@ log = logging.getLogger("mkdocs.hooks.version_history")
 
 HEADING_RE = re.compile(r"^\s*#\s+(.+?)\s*$", re.MULTILINE)
 LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
+IMG_SRC_RE = re.compile(r'(<img\b[^>]*?\bsrc=")([^"]+)(")', re.IGNORECASE)
+IMAGE_EXTS = {".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp"}
+MAX_ASSET_BYTES = 1024 * 1024  # 1 MiB per image asset
 
 
 def _run_git(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
@@ -31,6 +35,18 @@ def _run_git(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
         text=True,
         encoding="utf-8",
         errors="replace",
+        env=env,
+        check=False,
+    )
+
+
+def _run_git_bytes(args: list[str], cwd: Path) -> subprocess.CompletedProcess[bytes]:
+    env = dict(os.environ)
+    env["LC_ALL"] = "C.UTF-8"
+    return subprocess.run(
+        ["git", "-c", "core.quotepath=false", *args],
+        cwd=str(cwd),
+        capture_output=True,
         env=env,
         check=False,
     )
@@ -60,7 +76,6 @@ def _get_tags_by_commit(repo_root: Path) -> dict[str, list[str]]:
             continue
         tag_name = ref[len("refs/tags/") :]
         if tag_name.endswith("^{}"):
-            # Annotated tag dereferenced commit SHA overrides the tag object SHA
             tag_to_sha[tag_name[:-3]] = sha
         else:
             tag_to_sha.setdefault(tag_name, sha)
@@ -80,10 +95,9 @@ def _get_commits(
     max_commits: int,
     tags_by_commit: dict[str, list[str]],
 ) -> list[dict[str, Any]]:
-    """Collect commits touching docs/ plus any tagged commits and HEAD."""
+    """Collect commits touching docs/ plus any tagged commits."""
     fmt = "%H%x1f%h%x1f%aI%x1f%an%x1f%s"
 
-    # Commits touching docs/
     res_docs = _run_git(["log", f"-n{max_commits}", f"--format={fmt}", "--", docs_rel], repo_root)
     seen: set[str] = set()
     commits: list[dict[str, Any]] = []
@@ -113,7 +127,6 @@ def _get_commits(
                 seen.add(c["sha"])
                 commits.append(c)
 
-    # Also ensure all tagged commits are included even if a tag was placed on a non-docs commit
     for tag_sha in tags_by_commit:
         if tag_sha in seen:
             continue
@@ -124,24 +137,25 @@ def _get_commits(
                     seen.add(c["sha"])
                     commits.append(c)
 
-    # Sort newest first by ISO timestamp
     commits.sort(key=lambda item: item["date"], reverse=True)
     return commits[:max_commits]
 
 
-def _list_commit_md_files(
+def _list_commit_docs_entries(
     repo_root: Path,
     sha: str,
     docs_rel: str,
     exclude_pages: set[str],
-) -> dict[str, str]:
-    """Return {relative_doc_path: blob_sha} for all .md files under docs_rel at commit sha."""
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Return ({md_rel_path: blob_sha}, {img_rel_path: blob_sha}) under docs_rel at commit sha."""
     res = _run_git(["ls-tree", "-r", sha, "--", docs_rel], repo_root)
     if res.returncode != 0:
-        return {}
+        return {}, {}
 
     prefix = docs_rel.rstrip("/") + "/" if docs_rel and docs_rel != "." else ""
-    files: dict[str, str] = {}
+    md_files: dict[str, str] = {}
+    img_files: dict[str, str] = {}
+
     for line in res.stdout.splitlines():
         if "\t" not in line:
             continue
@@ -150,19 +164,28 @@ def _list_commit_md_files(
         if len(meta_parts) < 3 or meta_parts[1] != "blob":
             continue
         blob_sha = meta_parts[2]
-        if not full_path.lower().endswith(".md"):
-            continue
         rel_path = full_path[len(prefix) :] if prefix and full_path.startswith(prefix) else full_path
-        if rel_path in exclude_pages:
-            continue
-        files[rel_path] = blob_sha
-    return files
+        ext = Path(rel_path).suffix.lower()
+        if ext == ".md":
+            if rel_path not in exclude_pages:
+                md_files[rel_path] = blob_sha
+        elif ext in IMAGE_EXTS:
+            img_files[rel_path] = blob_sha
+
+    return md_files, img_files
 
 
-def _read_git_blob(repo_root: Path, blob_sha: str) -> str:
+def _read_git_blob_text(repo_root: Path, blob_sha: str) -> str:
     res = _run_git(["cat-file", "-p", blob_sha], repo_root)
     if res.returncode != 0:
         return ""
+    return res.stdout
+
+
+def _read_git_blob_bytes(repo_root: Path, blob_sha: str) -> bytes:
+    res = _run_git_bytes(["cat-file", "blob", blob_sha], repo_root)
+    if res.returncode != 0:
+        return b""
     return res.stdout
 
 
@@ -195,7 +218,6 @@ def _build_markdown_renderer(config: dict[str, Any]) -> markdown.Markdown:
     ext_configs: dict[str, Any] = {}
 
     for ext in raw_extensions:
-        # Skip MkDocs-internal relative link extension if present
         if isinstance(ext, str) and ext.startswith("mkdocs."):
             continue
         extensions.append(ext)
@@ -206,7 +228,6 @@ def _build_markdown_renderer(config: dict[str, Any]) -> markdown.Markdown:
         else:
             ext_configs[key] = val
 
-    # Clean output for visual diffing: disable permalink icons and colliding line anchors
     toc_cfg = dict(ext_configs.get("toc") or {})
     toc_cfg["permalink"] = False
     ext_configs["toc"] = toc_cfg
@@ -231,26 +252,63 @@ def _render_md(renderer: markdown.Markdown, md_text: str) -> str:
         return f"<pre>{escaped}</pre>"
 
 
+def _rewrite_html_images(
+    html: str,
+    page_rel_path: str,
+    commit_assets: dict[str, str],
+) -> tuple[str, list[str]]:
+    """Rewrite local <img src> references to versioned asset blob names and return referenced asset IDs."""
+    page_dir = posixpath.dirname(page_rel_path)
+    referenced: list[str] = []
+
+    def _replace(match: re.Match[str]) -> str:
+        prefix, src, suffix = match.group(1), match.group(2), match.group(3)
+        if src.startswith(("http://", "https://", "data:", "//", "/")):
+            return match.group(0)
+        clean_src = src.split("#", 1)[0].split("?", 1)[0]
+        resolved = posixpath.normpath(posixpath.join(page_dir, clean_src)) if page_dir else posixpath.normpath(clean_src)
+        asset_file = commit_assets.get(resolved)
+        if not asset_file:
+            return match.group(0)
+        referenced.append(asset_file)
+        return f'{prefix}{src}{suffix} data-vdiff-asset="{asset_file}"'
+
+    rewritten = IMG_SRC_RE.sub(_replace, html)
+    return rewritten, referenced
+
+
+def _git_blob_sha(raw_bytes: bytes) -> str:
+    header = f"blob {len(raw_bytes)}\0".encode("ascii")
+    return hashlib.sha1(header + raw_bytes).hexdigest()
+
+
 def _collect_working_tree(
     docs_dir: Path,
     exclude_pages: set[str],
-) -> tuple[dict[str, str], dict[str, str]]:
-    """Read current docs/*.md files from working tree and hash them for diffing."""
-    files: dict[str, str] = {}
-    contents: dict[str, str] = {}
-    for md_file in sorted(docs_dir.rglob("*.md")):
-        rel_path = md_file.relative_to(docs_dir).as_posix()
-        if rel_path in exclude_pages:
+) -> tuple[dict[str, str], dict[str, str], dict[str, tuple[str, bytes]]]:
+    """Read current docs/*.md and image files from working tree."""
+    md_files: dict[str, str] = {}
+    md_contents: dict[str, str] = {}
+    img_files: dict[str, tuple[str, bytes]] = {}
+
+    for f in sorted(docs_dir.rglob("*")):
+        if not f.is_file():
             continue
-        text = md_file.read_text(encoding="utf-8", errors="replace")
-        # Compute git-compatible blob SHA1 so unchanged working-tree files match HEAD blobs!
-        raw_bytes = text.encode("utf-8")
-        header = f"blob {len(raw_bytes)}\0".encode("ascii")
-        blob_sha = hashlib.sha1(header + raw_bytes).hexdigest()
-        # Normalize CRLF vs LF hash mismatch check handled separately
-        files[rel_path] = blob_sha
-        contents[blob_sha] = text
-    return files, contents
+        rel_path = f.relative_to(docs_dir).as_posix()
+        ext = f.suffix.lower()
+        if ext == ".md":
+            if rel_path in exclude_pages:
+                continue
+            text = f.read_text(encoding="utf-8", errors="replace")
+            blob_sha = _git_blob_sha(text.encode("utf-8"))
+            md_files[rel_path] = blob_sha
+            md_contents[blob_sha] = text
+        elif ext in IMAGE_EXTS:
+            raw = f.read_bytes()
+            if len(raw) <= MAX_ASSET_BYTES:
+                img_files[rel_path] = (_git_blob_sha(raw), raw)
+
+    return md_files, md_contents, img_files
 
 
 def _detect_gitea_repo_url(config: dict[str, Any], repo_root: Path | None) -> str:
@@ -275,7 +333,7 @@ def _detect_gitea_repo_url(config: dict[str, Any], repo_root: Path | None) -> st
 
 
 def on_post_build(config: dict[str, Any], **kwargs: Any) -> None:
-    """Generate site/assets/version-history.json after MkDocs finishes building."""
+    """Generate site/assets/version-history.json and historical image blobs after MkDocs builds."""
     docs_dir = Path(config["docs_dir"]).resolve()
     site_dir = Path(config["site_dir"]).resolve()
     extra_cfg = (config.get("extra") or {}).get("version_diff") or {}
@@ -287,9 +345,45 @@ def on_post_build(config: dict[str, Any], **kwargs: Any) -> None:
     repo_root = _find_repo_root(docs_dir)
     renderer = _build_markdown_renderer(config)
 
+    asset_out_dir = site_dir / "assets" / "version-blobs"
+    written_assets: set[str] = set()
+
+    def _ensure_asset_written(blob_sha: str, ext: str, raw_bytes_fn) -> str | None:
+        filename = f"{blob_sha[:16]}{ext}"
+        if filename in written_assets:
+            return filename
+        raw = raw_bytes_fn()
+        if not raw or len(raw) > MAX_ASSET_BYTES:
+            return None
+        asset_out_dir.mkdir(parents=True, exist_ok=True)
+        (asset_out_dir / filename).write_bytes(raw)
+        written_assets.add(filename)
+        return filename
+
     versions: list[dict[str, Any]] = []
     blobs: dict[str, dict[str, str]] = {}
+    md_text_cache: dict[str, str] = {}
+    md_html_raw_cache: dict[str, str] = {}
     page_titles: dict[str, str] = {}
+
+    def _build_page_blob(md_key: str, md_text: str, rel_path: str, commit_assets: dict[str, str]) -> str:
+        if md_key not in md_html_raw_cache:
+            md_html_raw_cache[md_key] = _render_md(renderer, md_text)
+        raw_html = md_html_raw_cache[md_key]
+        rewritten_html, ref_assets = _rewrite_html_images(raw_html, rel_path, commit_assets)
+
+        if ref_assets:
+            asset_sig = hashlib.sha1(",".join(ref_assets).encode("ascii")).hexdigest()[:10]
+            blob_key = f"{md_key[:16]}-a{asset_sig}"
+        else:
+            blob_key = md_key
+
+        if blob_key not in blobs:
+            blobs[blob_key] = {
+                "markdown": md_text,
+                "html": rewritten_html,
+            }
+        return blob_key
 
     if repo_root is not None:
         try:
@@ -301,18 +395,30 @@ def on_post_build(config: dict[str, Any], **kwargs: Any) -> None:
         commits = _get_commits(repo_root, docs_rel, max_commits, tags_by_commit)
 
         for commit in commits:
-            commit_files = _list_commit_md_files(repo_root, commit["sha"], docs_rel, exclude_pages)
-            if not commit_files and not commit["tags"]:
+            commit_mds, commit_imgs = _list_commit_docs_entries(repo_root, commit["sha"], docs_rel, exclude_pages)
+            if not commit_mds and not commit["tags"]:
                 continue
-            for rel_path, blob_sha in commit_files.items():
-                if blob_sha not in blobs:
-                    md_text = _read_git_blob(repo_root, blob_sha)
-                    blobs[blob_sha] = {
-                        "markdown": md_text,
-                        "html": _render_md(renderer, md_text),
-                    }
+
+            commit_assets: dict[str, str] = {}
+            for img_rel, img_sha in commit_imgs.items():
+                ext = Path(img_rel).suffix.lower()
+                fname = _ensure_asset_written(
+                    img_sha,
+                    ext,
+                    lambda s=img_sha: _read_git_blob_bytes(repo_root, s),
+                )
+                if fname:
+                    commit_assets[img_rel] = fname
+
+            resolved_files: dict[str, str] = {}
+            for rel_path, md_sha in commit_mds.items():
+                if md_sha not in md_text_cache:
+                    md_text_cache[md_sha] = _read_git_blob_text(repo_root, md_sha)
+                md_text = md_text_cache[md_sha]
+                blob_key = _build_page_blob(md_sha, md_text, rel_path, commit_assets)
+                resolved_files[rel_path] = blob_key
                 if rel_path not in page_titles:
-                    page_titles[rel_path] = _extract_title(blobs[blob_sha]["markdown"], rel_path)
+                    page_titles[rel_path] = _extract_title(md_text, rel_path)
 
             versions.append(
                 {
@@ -323,45 +429,52 @@ def on_post_build(config: dict[str, Any], **kwargs: Any) -> None:
                     "subject": commit["subject"],
                     "tags": commit["tags"],
                     "is_working_tree": False,
-                    "files": commit_files,
+                    "files": resolved_files,
+                    "assets": commit_assets,
                 }
             )
 
-    # Optionally include uncommitted working tree changes if docs/ differs from HEAD
     if include_working_tree and docs_dir.exists():
-        wt_files, wt_contents = _collect_working_tree(docs_dir, exclude_pages)
-        head_files = versions[0]["files"] if versions else {}
+        wt_mds, wt_md_contents, wt_imgs = _collect_working_tree(docs_dir, exclude_pages)
+        head_ver = versions[0] if versions else None
+        head_files = head_ver["files"] if head_ver else {}
+        head_assets = head_ver.get("assets", {}) if head_ver else {}
+
+        wt_assets: dict[str, str] = {}
+        for img_rel, (img_sha, raw_bytes) in wt_imgs.items():
+            ext = Path(img_rel).suffix.lower()
+            fname = _ensure_asset_written(img_sha, ext, lambda b=raw_bytes: b)
+            if fname:
+                wt_assets[img_rel] = fname
 
         def _norm(s: str) -> str:
             return s.replace("\r\n", "\n")
 
-        has_diff = set(wt_files.keys()) != set(head_files.keys())
+        has_diff = set(wt_mds.keys()) != set(head_files.keys()) or wt_assets != head_assets
         if not has_diff:
-            for path, wt_sha in wt_files.items():
-                head_sha = head_files.get(path)
-                if not head_sha:
+            for path, wt_sha in wt_mds.items():
+                head_key = head_files.get(path)
+                if not head_key or head_key not in blobs:
                     has_diff = True
                     break
-                if wt_sha != head_sha:
-                    head_md = blobs.get(head_sha, {}).get("markdown", "")
-                    if _norm(wt_contents[wt_sha]) != _norm(head_md):
-                        has_diff = True
-                        break
+                if _norm(wt_md_contents[wt_sha]) != _norm(blobs[head_key]["markdown"]):
+                    has_diff = True
+                    break
 
         if has_diff or not versions:
             wt_resolved_files: dict[str, str] = {}
-            for rel_path, wt_sha in wt_files.items():
-                head_sha = head_files.get(rel_path)
-                wt_md = wt_contents[wt_sha]
-                if head_sha and head_sha in blobs and _norm(wt_md) == _norm(blobs[head_sha]["markdown"]):
-                    wt_resolved_files[rel_path] = head_sha
+            for rel_path, wt_sha in wt_mds.items():
+                wt_md = wt_md_contents[wt_sha]
+                blob_key = _build_page_blob(f"wt-{wt_sha[:16]}", wt_md, rel_path, wt_assets)
+                head_key = head_files.get(rel_path)
+                if (
+                    head_key
+                    and head_key in blobs
+                    and _norm(blobs[blob_key]["markdown"]) == _norm(blobs[head_key]["markdown"])
+                    and blobs[blob_key]["html"] == blobs[head_key]["html"]
+                ):
+                    wt_resolved_files[rel_path] = head_key
                 else:
-                    blob_key = f"wt-{wt_sha[:16]}"
-                    if blob_key not in blobs:
-                        blobs[blob_key] = {
-                            "markdown": wt_md,
-                            "html": _render_md(renderer, wt_md),
-                        }
                     wt_resolved_files[rel_path] = blob_key
                 page_titles[rel_path] = _extract_title(wt_md, rel_path)
 
@@ -376,6 +489,7 @@ def on_post_build(config: dict[str, Any], **kwargs: Any) -> None:
                     "tags": ["作業中"],
                     "is_working_tree": True,
                     "files": wt_resolved_files,
+                    "assets": wt_assets,
                 },
             )
 
@@ -404,9 +518,10 @@ def on_post_build(config: dict[str, Any], **kwargs: Any) -> None:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     log.info(
-        "version_history: generated %s (%d versions, %d pages, %d unique blobs)",
+        "version_history: generated %s (%d versions, %d pages, %d blobs, %d assets)",
         out_path.name,
         len(versions),
         len(pages),
         len(blobs),
+        len(written_assets),
     )

@@ -1,11 +1,17 @@
 /* ============================================================================
    MkDocs Git / Gitea Version Diff Viewer
    - Rendered HTML visual diff (Japanese word-aware via Intl.Segmenter)
+   - Mermaid Flowchart & Sequence Diagram visual color-coded diff
+   - Image / SVG diagram visual diff (Side-by-Side / Slider / Overlay)
    - Markdown source diff (Unified & Side-by-Side with intra-line word highlight)
    - Gitea compare / commit / file deep-links
    ============================================================================ */
 (function () {
   "use strict";
+
+  const MERMAID_CDN_URL = "https://unpkg.com/mermaid@11/dist/mermaid.min.js";
+  let mermaidLoadPromise = null;
+  let mermaidRenderSeq = 0;
 
   const segmenter =
     typeof Intl !== "undefined" && typeof Intl.Segmenter === "function"
@@ -23,6 +29,10 @@
       }
     } catch (_) {}
     return ".";
+  }
+
+  function isDarkMode() {
+    return document.body && document.body.getAttribute("data-md-color-scheme") === "slate";
   }
 
   function escapeHtml(text) {
@@ -44,6 +54,22 @@
       return tokens;
     }
     return text.match(/([A-Za-z0-9_.-]+|\s+|[^\sA-Za-z0-9_.-])/g) || [text];
+  }
+
+  function resolveAssetUrl(imgEl) {
+    if (!imgEl) return "";
+    const asset = imgEl.getAttribute("data-vdiff-asset");
+    if (asset) {
+      return `${getSiteBase()}/assets/version-blobs/${asset}`;
+    }
+    return imgEl.getAttribute("src") || "";
+  }
+
+  function hydrateVersionedImages(root) {
+    if (!root) return;
+    root.querySelectorAll("img[data-vdiff-asset]").forEach((img) => {
+      img.setAttribute("src", resolveAssetUrl(img));
+    });
   }
 
   /* --------------------------------------------------------------------------
@@ -97,7 +123,6 @@
       return a.map((v, i) => ({ type: "del", value: v, oldIndex: offsetA + i, newIndex: -1 }));
     }
 
-    // Guard against huge quadratic tables
     if (m * n > 450000) {
       return fallbackDiff(a, b, eq, offsetA, offsetB);
     }
@@ -147,7 +172,6 @@
   }
 
   function fallbackDiff(a, b, eq, offsetA, offsetB) {
-    // Anchor on unique matching strings where possible
     const mapB = new Map();
     for (let j = 0; j < b.length; j++) {
       const key = typeof b[j] === "string" ? b[j] : null;
@@ -322,7 +346,7 @@
   function renderUnifiedDiff(oldMd, newMd, contextOnly) {
     const rows = buildPairedSourceRows(oldMd, newMd);
     if (!rows.some((r) => r.type !== "equal")) {
-      return '<div class="vdiff-empty-state">このページに差分はありません。</div>';
+      return '<div class="vdiff-empty-state">このページにテキスト差分はありません。</div>';
     }
     const mask = computeVisibleRowMask(rows, contextOnly, 3);
     const out = ['<table class="vdiff-source-table"><tbody>'];
@@ -376,7 +400,7 @@
   function renderSideBySideDiff(oldMd, newMd, contextOnly) {
     const rows = buildPairedSourceRows(oldMd, newMd);
     if (!rows.some((r) => r.type !== "equal")) {
-      return '<div class="vdiff-empty-state">このページに差分はありません。</div>';
+      return '<div class="vdiff-empty-state">このページにテキスト差分はありません。</div>';
     }
     const mask = computeVisibleRowMask(rows, contextOnly, 3);
     const out = ['<table class="vdiff-source-table"><tbody>'];
@@ -422,6 +446,687 @@
     flushSkip();
     out.push("</tbody></table>");
     return out.join("");
+  }
+
+  /* --------------------------------------------------------------------------
+     Mermaid Diagram Visual Diff Engine (Flowchart & Sequence Diagram)
+     -------------------------------------------------------------------------- */
+  function detectMermaidType(src) {
+    const lines = splitLines(src)
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith("%%"));
+    const first = lines[0] || "";
+    if (/^(flowchart|graph)\b/i.test(first)) return "flowchart";
+    if (/^sequenceDiagram\b/i.test(first)) return "sequence";
+    return "other";
+  }
+
+  function cleanShapeLabel(rawShape) {
+    return rawShape
+      .replace(/^(\[\(|\(\[|\(\(|\[\[|\[\/|\[|\{|\()/, "")
+      .replace(/(\)\]|\]\)|\)\)|\]\]|\/\]|\]|\}|\))$/, "")
+      .replace(/^["']|["']$/g, "")
+      .trim();
+  }
+
+  const FLOW_NODE_RE =
+    /(?:^|[\s|>])([A-Za-z_][A-Za-z0-9_-]*)\s*(\[\([^\]]*\)\]|\[\/[^\/]*\/\]|\(\[[^\]]*\]\)|\(\([^)]*\)\)|\[\[[^\]]*\]\]|\[[^\]]+\]|\{[^}]+\}|\([^)]+\))/g;
+  const FLOW_EDGE_OP_RE = /<-->|-->|-.->|==>|---|~~~|--o|--x/g;
+
+  function parseFlowchart(src) {
+    const lines = splitLines(src);
+    const nodes = new Map();
+    const edges = [];
+    let edgeIdx = 0;
+
+    for (const rawLine of lines) {
+      const trimmed = rawLine.trim();
+      if (
+        !trimmed ||
+        trimmed.startsWith("%%") ||
+        /^(flowchart|graph|subgraph|end|direction|classDef|class|style|linkStyle)\b/i.test(trimmed)
+      ) {
+        continue;
+      }
+
+      FLOW_NODE_RE.lastIndex = 0;
+      let m;
+      while ((m = FLOW_NODE_RE.exec(trimmed)) !== null) {
+        const id = m[1];
+        const rawShape = m[2];
+        const label = cleanShapeLabel(rawShape);
+        if (!nodes.has(id) || label) {
+          nodes.set(id, { id, rawShape, label });
+        }
+      }
+
+      FLOW_EDGE_OP_RE.lastIndex = 0;
+      const ops = trimmed.match(FLOW_EDGE_OP_RE);
+      if (ops && ops.length > 0) {
+        const norm = trimmed.replace(/\s+/g, " ");
+        // Extract simplified edge key using node IDs + edge label (if present)
+        const simplified = norm.replace(FLOW_NODE_RE, (full, id) => {
+          const lead = full.startsWith(" ") || full.startsWith("|") || full.startsWith(">") ? full[0] : "";
+          return `${lead}${id}`;
+        });
+        for (let k = 0; k < ops.length; k++) {
+          edges.push({
+            index: edgeIdx++,
+            rawLine: trimmed,
+            key: `${simplified}#${k}`,
+          });
+        }
+      }
+    }
+    return { nodes, edges };
+  }
+
+  function annotateFlowchartDiff(oldSrc, newSrc, dark) {
+    const oldParsed = parseFlowchart(oldSrc);
+    const newParsed = parseFlowchart(newSrc);
+
+    const addedNodes = [];
+    const deletedNodes = [];
+    const modifiedNodes = [];
+
+    for (const [id, n] of newParsed.nodes) {
+      if (!oldParsed.nodes.has(id)) {
+        addedNodes.push(n);
+      } else {
+        const o = oldParsed.nodes.get(id);
+        if (o.label !== n.label) {
+          modifiedNodes.push({ id, oldLabel: o.label, newLabel: n.label });
+        }
+      }
+    }
+    for (const [id, o] of oldParsed.nodes) {
+      if (!newParsed.nodes.has(id)) {
+        deletedNodes.push(o);
+      }
+    }
+
+    const oldEdgeKeys = new Set(oldParsed.edges.map((e) => e.key));
+    const newEdgeKeys = new Set(newParsed.edges.map((e) => e.key));
+    const deletedEdges = oldParsed.edges.filter((e) => !newEdgeKeys.has(e.key));
+    const addedEdges = newParsed.edges.filter((e) => !oldEdgeKeys.has(e.key));
+
+    const delStyle = dark
+      ? "fill:#451a1d,stroke:#ef4444,stroke-width:2.5px,color:#fecaca"
+      : "fill:#fee2e2,stroke:#dc2626,stroke-width:2.5px,color:#7f1d1d";
+    const insStyle = dark
+      ? "fill:#143825,stroke:#22c55e,stroke-width:2.5px,color:#bbf7d0"
+      : "fill:#dcfce7,stroke:#16a34a,stroke-width:2.5px,color:#14532d";
+    const modStyle = dark
+      ? "fill:#423110,stroke:#f59e0b,stroke-width:2.5px,color:#fde68a"
+      : "fill:#fef3c7,stroke:#d97706,stroke-width:2.5px,color:#92400e";
+
+    // Annotated OLD diagram (red highlights on deleted & modified nodes/edges)
+    const oldLines = [oldSrc.trimEnd()];
+    const oldRedIds = deletedNodes.map((n) => n.id).concat(modifiedNodes.map((n) => n.id));
+    if (oldRedIds.length > 0) {
+      oldLines.push(`    classDef vdiffDel ${delStyle}`);
+      oldLines.push(`    class ${oldRedIds.join(",")} vdiffDel`);
+    }
+    for (const e of deletedEdges) {
+      oldLines.push(`    linkStyle ${e.index} stroke:#dc2626,stroke-width:3px,stroke-dasharray:5 3`);
+    }
+
+    // Annotated NEW diagram (green highlights on added & modified nodes/edges)
+    const newLines = [newSrc.trimEnd()];
+    const newGreenIds = addedNodes.map((n) => n.id).concat(modifiedNodes.map((n) => n.id));
+    if (newGreenIds.length > 0) {
+      newLines.push(`    classDef vdiffIns ${insStyle}`);
+      newLines.push(`    class ${newGreenIds.join(",")} vdiffIns`);
+    }
+    for (const e of addedEdges) {
+      newLines.push(`    linkStyle ${e.index} stroke:#16a34a,stroke-width:3px`);
+    }
+
+    // Merged single diagram (newSrc + deleted nodes/edges + color classes)
+    const mergedLines = [newSrc.trimEnd()];
+    let mergedEdgeIdx = newParsed.edges.length;
+    const mergedDeletedEdgeIndices = [];
+
+    // Re-add deleted edge lines (deduplicated, preserving latest labels on surviving nodes)
+    const newNodeIds = new Set(newParsed.nodes.keys());
+    const seenDelLines = new Set();
+    for (const e of deletedEdges) {
+      if (seenDelLines.has(e.rawLine)) continue;
+      seenDelLines.add(e.rawLine);
+      const cleanDelLine = e.rawLine.replace(FLOW_NODE_RE, (full, id) => {
+        if (!newNodeIds.has(id)) return full;
+        const lead = full.startsWith(" ") || full.startsWith("|") || full.startsWith(">") ? full[0] : "";
+        return `${lead}${id}`;
+      });
+      mergedLines.push(`    ${cleanDelLine}`);
+      const opCount = (cleanDelLine.match(FLOW_EDGE_OP_RE) || []).length;
+      for (let k = 0; k < opCount; k++) {
+        mergedDeletedEdgeIndices.push(mergedEdgeIdx++);
+      }
+    }
+    // Ensure isolated deleted nodes still appear
+    const mergedText = mergedLines.join("\n");
+    for (const dn of deletedNodes) {
+      const idCheck = new RegExp(`\\b${dn.id}\\b`);
+      if (!idCheck.test(mergedText)) {
+        mergedLines.push(`    ${dn.id}${dn.rawShape}`);
+      }
+    }
+
+    if (addedNodes.length > 0) {
+      mergedLines.push(`    classDef vdiffIns ${insStyle}`);
+      mergedLines.push(`    class ${addedNodes.map((n) => n.id).join(",")} vdiffIns`);
+    }
+    if (deletedNodes.length > 0) {
+      mergedLines.push(`    classDef vdiffDel ${delStyle}`);
+      mergedLines.push(`    class ${deletedNodes.map((n) => n.id).join(",")} vdiffDel`);
+    }
+    if (modifiedNodes.length > 0) {
+      mergedLines.push(`    classDef vdiffMod ${modStyle}`);
+      mergedLines.push(`    class ${modifiedNodes.map((n) => n.id).join(",")} vdiffMod`);
+    }
+    for (const e of addedEdges) {
+      mergedLines.push(`    linkStyle ${e.index} stroke:#16a34a,stroke-width:3px`);
+    }
+    for (const idx of mergedDeletedEdgeIndices) {
+      mergedLines.push(`    linkStyle ${idx} stroke:#dc2626,stroke-width:3px,stroke-dasharray:5 3`);
+    }
+
+    return {
+      oldAnnotated: oldLines.join("\n"),
+      newAnnotated: newLines.join("\n"),
+      mergedAnnotated: mergedLines.join("\n"),
+      summary: {
+        addedNodes,
+        deletedNodes,
+        modifiedNodes,
+        addedEdges: addedEdges.length,
+        deletedEdges: deletedEdges.length,
+      },
+    };
+  }
+
+  const SEQ_DECL_RE = /^(participant|actor)\s+([A-Za-z0-9_-]+)(?:\s+as\s+(.+))?$/i;
+  const SEQ_MSG_OR_NOTE_RE = /(->>|-->>|->|-->|-x|--x|-\)|--\))|^Note\s+/i;
+  const SEQ_BLOCK_OPEN_RE = /^(alt|opt|loop|par|critical|break|rect|box)\b/i;
+  const SEQ_BLOCK_MID_RE = /^(else|and|option)\b/i;
+  const SEQ_BLOCK_END_RE = /^end\b/i;
+
+  function parseSequence(src) {
+    const lines = splitLines(src);
+    const decls = [];
+    const declMap = new Map();
+    const body = [];
+
+    for (const raw of lines) {
+      const trimmed = raw.trim();
+      if (!trimmed || /^sequenceDiagram\b/i.test(trimmed)) continue;
+      const m = trimmed.match(SEQ_DECL_RE);
+      if (m) {
+        const id = m[2];
+        const label = (m[3] || m[2]).trim();
+        decls.push({ id, label, raw: trimmed });
+        declMap.set(id, { id, label, raw: trimmed });
+      } else {
+        body.push(trimmed);
+      }
+    }
+    return { decls, declMap, body };
+  }
+
+  function isSafeSequenceHighlightLine(line) {
+    if (!line || line.startsWith("%%")) return false;
+    if (
+      SEQ_BLOCK_OPEN_RE.test(line) ||
+      SEQ_BLOCK_MID_RE.test(line) ||
+      SEQ_BLOCK_END_RE.test(line) ||
+      /^(activate|deactivate|autonumber|title|link|links|create|destroy)\b/i.test(line)
+    ) {
+      return false;
+    }
+    return SEQ_MSG_OR_NOTE_RE.test(line);
+  }
+
+  function prefixSequenceMessage(line, tag) {
+    const idx = line.indexOf(":");
+    if (idx === -1) return line;
+    return `${line.slice(0, idx + 1)} ${tag} ${line.slice(idx + 1).trim()}`;
+  }
+
+  function annotateSequenceDiff(oldSrc, newSrc, dark) {
+    const oldParsed = parseSequence(oldSrc);
+    const newParsed = parseSequence(newSrc);
+
+    const addedActors = newParsed.decls.filter((d) => !oldParsed.declMap.has(d.id));
+    const deletedActors = oldParsed.decls.filter((d) => !newParsed.declMap.has(d.id));
+
+    const ops = diffSequence(oldParsed.body, newParsed.body);
+    let addedMsgs = 0;
+    let deletedMsgs = 0;
+
+    const delRect = dark ? "rect rgba(239, 68, 68, 0.28)" : "rect rgba(239, 68, 68, 0.18)";
+    const insRect = dark ? "rect rgba(34, 197, 94, 0.28)" : "rect rgba(34, 197, 94, 0.20)";
+
+    // Build annotated OLD diagram
+    const oldOut = ["sequenceDiagram"];
+    for (const d of oldParsed.decls) oldOut.push(`    ${d.raw}`);
+    for (const op of ops) {
+      if (op.type === "ins") continue;
+      if (op.type === "del" && isSafeSequenceHighlightLine(op.value)) {
+        deletedMsgs++;
+        oldOut.push(`    ${delRect}`);
+        oldOut.push(`        ${op.value}`);
+        oldOut.push("    end");
+      } else {
+        oldOut.push(`    ${op.value}`);
+      }
+    }
+
+    // Build annotated NEW diagram
+    const newOut = ["sequenceDiagram"];
+    for (const d of newParsed.decls) newOut.push(`    ${d.raw}`);
+    for (const op of ops) {
+      if (op.type === "del") continue;
+      if (op.type === "ins" && isSafeSequenceHighlightLine(op.value)) {
+        addedMsgs++;
+        newOut.push(`    ${insRect}`);
+        newOut.push(`        ${op.value}`);
+        newOut.push("    end");
+      } else {
+        newOut.push(`    ${op.value}`);
+      }
+    }
+
+    // Build MERGED single sequence diagram (if block keywords remain balanced)
+    const mergedOut = ["sequenceDiagram"];
+    const seenDecl = new Set();
+    for (const d of oldParsed.decls) {
+      seenDecl.add(d.id);
+      mergedOut.push(`    ${d.raw}`);
+    }
+    for (const d of newParsed.decls) {
+      if (!seenDecl.has(d.id)) {
+        seenDecl.add(d.id);
+        mergedOut.push(`    ${d.raw}`);
+      }
+    }
+
+    let blockDepth = 0;
+    let blockSafe = true;
+    for (const op of ops) {
+      const line = op.value;
+      if (op.type === "equal") {
+        if (SEQ_BLOCK_OPEN_RE.test(line)) blockDepth++;
+        else if (SEQ_BLOCK_END_RE.test(line)) blockDepth--;
+        mergedOut.push(`    ${line}`);
+      } else if (op.type === "del") {
+        if (SEQ_BLOCK_OPEN_RE.test(line) || SEQ_BLOCK_MID_RE.test(line) || SEQ_BLOCK_END_RE.test(line)) {
+          blockSafe = false;
+          continue;
+        }
+        if (isSafeSequenceHighlightLine(line)) {
+          mergedOut.push(`    ${delRect}`);
+          mergedOut.push(`        ${prefixSequenceMessage(line, "[削除]")}`);
+          mergedOut.push("    end");
+        }
+      } else if (op.type === "ins") {
+        if (SEQ_BLOCK_OPEN_RE.test(line) || SEQ_BLOCK_MID_RE.test(line) || SEQ_BLOCK_END_RE.test(line)) {
+          blockSafe = false;
+          continue;
+        }
+        if (isSafeSequenceHighlightLine(line)) {
+          mergedOut.push(`    ${insRect}`);
+          mergedOut.push(`        ${prefixSequenceMessage(line, "[追加]")}`);
+          mergedOut.push("    end");
+        }
+      }
+    }
+    if (blockDepth !== 0) blockSafe = false;
+
+    return {
+      oldAnnotated: oldOut.join("\n"),
+      newAnnotated: newOut.join("\n"),
+      mergedAnnotated: blockSafe ? mergedOut.join("\n") : null,
+      summary: {
+        addedActors,
+        deletedActors,
+        addedMsgs,
+        deletedMsgs,
+      },
+    };
+  }
+
+  function ensureMermaidLoaded() {
+    if (window.mermaid && typeof window.mermaid.render === "function") {
+      return Promise.resolve(window.mermaid);
+    }
+    if (!mermaidLoadPromise) {
+      mermaidLoadPromise = new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        script.src = MERMAID_CDN_URL;
+        script.async = true;
+        script.onload = () => {
+          if (window.mermaid && typeof window.mermaid.render === "function") {
+            resolve(window.mermaid);
+          } else {
+            reject(new Error("Mermaid global not available"));
+          }
+        };
+        script.onerror = () => reject(new Error("Mermaid スクリプトの読み込みに失敗しました"));
+        document.head.appendChild(script);
+      });
+    }
+    return mermaidLoadPromise;
+  }
+
+  function renderMermaidIntoBox(box, forceRerender) {
+    if (!box) return;
+    if (!forceRerender && box.getAttribute("data-vdiff-mmd-rendered") === "1") return;
+    // Skip boxes inside hidden tabs; they will render lazily when the tab becomes visible
+    const parentPane = box.closest(".vdiff-diagram-pane");
+    if (parentPane && !parentPane.classList.contains("is-active")) return;
+
+    const primarySrc = box.getAttribute("data-vdiff-mermaid") || "";
+    const fallbackSrc = box.getAttribute("data-vdiff-mermaid-fallback") || primarySrc;
+    if (!primarySrc.trim()) return;
+
+    box.setAttribute("data-vdiff-mmd-rendered", "pending");
+    box.innerHTML = '<span style="font-size:0.72rem;color:var(--vdiff-muted);">図を描画中…</span>';
+
+    ensureMermaidLoaded()
+      .then((mermaid) => {
+        mermaid.initialize({
+          startOnLoad: false,
+          securityLevel: "loose",
+          theme: isDarkMode() ? "dark" : "default",
+        });
+
+        const id1 = `vdiff-mmd-${++mermaidRenderSeq}`;
+        return mermaid.render(id1, primarySrc).catch(() => {
+          if (fallbackSrc && fallbackSrc !== primarySrc) {
+            const id2 = `vdiff-mmd-${++mermaidRenderSeq}`;
+            return mermaid.render(id2, fallbackSrc);
+          }
+          throw new Error("Mermaid render failed");
+        });
+      })
+      .then((result) => {
+        box.innerHTML = result.svg;
+        box.setAttribute("data-vdiff-mmd-rendered", "1");
+      })
+      .catch(() => {
+        box.setAttribute("data-vdiff-mmd-rendered", "error");
+        box.innerHTML = `<div style="width:100%"><div style="font-size:0.7rem;color:var(--vdiff-muted);margin-bottom:0.35rem;">※ オフライン環境等で Mermaid 描画に失敗したためソースを表示しています</div><pre style="margin:0;font-size:0.72rem;"><code>${escapeHtml(fallbackSrc)}</code></pre></div>`;
+      });
+  }
+
+  function renderVisibleMermaid(container, forceRerender) {
+    if (!container) return;
+
+    // Convert any standalone <pre class="mermaid"> (unchanged / added / deleted) into renderable stages
+    container.querySelectorAll("pre.mermaid").forEach((pre) => {
+      if (pre.closest(".vdiff-mermaid-stage")) return;
+      const src = (pre.textContent || "").trim();
+      const wrap = document.createElement("div");
+      wrap.className = "vdiff-mermaid-single";
+      if (pre.classList.contains("vdiff-block-ins")) wrap.classList.add("vdiff-block-ins");
+      if (pre.classList.contains("vdiff-block-del")) wrap.classList.add("vdiff-block-del");
+      if (pre.getAttribute("data-vdiff-hunk")) wrap.setAttribute("data-vdiff-hunk", "1");
+
+      const stage = document.createElement("div");
+      stage.className = "vdiff-mermaid-stage";
+      stage.setAttribute("data-vdiff-mermaid", src);
+      stage.setAttribute("data-vdiff-mermaid-fallback", src);
+      wrap.appendChild(stage);
+      pre.replaceWith(wrap);
+    });
+
+    container.querySelectorAll("[data-vdiff-mermaid]").forEach((box) => {
+      renderMermaidIntoBox(box, forceRerender);
+    });
+  }
+
+  function buildMermaidDiffElement(oldEl, newEl, stats) {
+    const oldSrc = (oldEl.textContent || "").trim();
+    const newSrc = (newEl.textContent || "").trim();
+    const lineStats = computeLineStats(oldSrc, newSrc);
+    stats.ins += lineStats.ins;
+    stats.del += lineStats.del;
+
+    const diagramType = detectMermaidType(newSrc) || detectMermaidType(oldSrc);
+    const dark = isDarkMode();
+
+    let title = "Mermaid 図の差分";
+    let oldAnnotated = oldSrc;
+    let newAnnotated = newSrc;
+    let mergedAnnotated = null;
+    const chips = [];
+    let detailNoteHtml = "";
+
+    if (diagramType === "flowchart") {
+      title = "フローチャート差分 (Mermaid)";
+      const res = annotateFlowchartDiff(oldSrc, newSrc, dark);
+      oldAnnotated = res.oldAnnotated;
+      newAnnotated = res.newAnnotated;
+      mergedAnnotated = res.mergedAnnotated;
+      const s = res.summary;
+      if (s.addedNodes.length) {
+        chips.push(`<span class="vdiff-badge vdiff-badge--added">+追加ノード: ${escapeHtml(s.addedNodes.map((n) => n.id).join(", "))}</span>`);
+      }
+      if (s.modifiedNodes.length) {
+        chips.push(`<span class="vdiff-badge vdiff-badge--modified">~変更ノード: ${escapeHtml(s.modifiedNodes.map((n) => n.id).join(", "))}</span>`);
+      }
+      if (s.deletedNodes.length) {
+        chips.push(`<span class="vdiff-badge vdiff-badge--deleted">-削除ノード: ${escapeHtml(s.deletedNodes.map((n) => n.id).join(", "))}</span>`);
+      }
+      if (s.addedEdges || s.deletedEdges) {
+        chips.push(`<span class="vdiff-badge vdiff-badge--unchanged">接続線 +${s.addedEdges} / -${s.deletedEdges}</span>`);
+      }
+      if (s.modifiedNodes.length) {
+        const items = s.modifiedNodes
+          .map(
+            (n) =>
+              `<li><strong>${escapeHtml(n.id)}</strong>: <del class="vdiff-del">${escapeHtml(n.oldLabel)}</del> → <ins class="vdiff-ins">${escapeHtml(n.newLabel)}</ins></li>`
+          )
+          .join("");
+        detailNoteHtml = `<div class="vdiff-diagram-note"><strong>ラベルが変更されたノード:</strong><ul>${items}</ul></div>`;
+      }
+    } else if (diagramType === "sequence") {
+      title = "シーケンス図差分 (Mermaid)";
+      const res = annotateSequenceDiff(oldSrc, newSrc, dark);
+      oldAnnotated = res.oldAnnotated;
+      newAnnotated = res.newAnnotated;
+      mergedAnnotated = res.mergedAnnotated;
+      const s = res.summary;
+      if (s.addedActors.length) {
+        chips.push(`<span class="vdiff-badge vdiff-badge--added">+追加アクター: ${escapeHtml(s.addedActors.map((a) => a.label).join(", "))}</span>`);
+      }
+      if (s.deletedActors.length) {
+        chips.push(`<span class="vdiff-badge vdiff-badge--deleted">-削除アクター: ${escapeHtml(s.deletedActors.map((a) => a.label).join(", "))}</span>`);
+      }
+      if (s.addedMsgs) {
+        chips.push(`<span class="vdiff-badge vdiff-badge--added">+追加処理 ${s.addedMsgs}件</span>`);
+      }
+      if (s.deletedMsgs) {
+        chips.push(`<span class="vdiff-badge vdiff-badge--deleted">-削除処理 ${s.deletedMsgs}件</span>`);
+      }
+    }
+
+    const card = document.createElement("div");
+    card.className = "vdiff-diagram-card";
+    card.setAttribute("data-vdiff-hunk", "1");
+
+    const sourceDiffHtml = renderUnifiedDiff(oldSrc, newSrc, false);
+
+    card.innerHTML = `
+      <div class="vdiff-diagram-header">
+        <div class="vdiff-diagram-title-wrap">
+          <span class="vdiff-diagram-title">${escapeHtml(title)}</span>
+          <div class="vdiff-diagram-chips">${chips.join("")}</div>
+        </div>
+        <div class="vdiff-diagram-tabs" role="tablist">
+          <button type="button" class="vdiff-diagram-tab is-active" data-dtab="split">ビジュアル並列比較</button>
+          ${mergedAnnotated ? '<button type="button" class="vdiff-diagram-tab" data-dtab="merged">統合図（1枚で色分け）</button>' : ""}
+          <button type="button" class="vdiff-diagram-tab" data-dtab="source">Mermaid ソース差分</button>
+        </div>
+      </div>
+      <div class="vdiff-diagram-body">
+        <div class="vdiff-diagram-pane is-active" data-dpane="split">
+          <div class="vdiff-diagram-legend">
+            <span class="vdiff-legend-item"><span class="vdiff-swatch-del"></span>旧バージョン（削除・変更前を赤で強調）</span>
+            <span class="vdiff-legend-item"><span class="vdiff-swatch-ins"></span>新バージョン（追加・変更後を緑で強調）</span>
+          </div>
+          <div class="vdiff-diagram-split">
+            <div class="vdiff-diagram-col vdiff-diagram-col--old">
+              <div class="vdiff-diagram-col-label">旧バージョン (Before)</div>
+              <div class="vdiff-mermaid-stage" data-vdiff-mermaid="${escapeHtml(oldAnnotated)}" data-vdiff-mermaid-fallback="${escapeHtml(oldSrc)}"></div>
+            </div>
+            <div class="vdiff-diagram-col vdiff-diagram-col--new">
+              <div class="vdiff-diagram-col-label">新バージョン (After)</div>
+              <div class="vdiff-mermaid-stage" data-vdiff-mermaid="${escapeHtml(newAnnotated)}" data-vdiff-mermaid-fallback="${escapeHtml(newSrc)}"></div>
+            </div>
+          </div>
+          ${detailNoteHtml}
+        </div>
+        ${
+          mergedAnnotated
+            ? `<div class="vdiff-diagram-pane" data-dpane="merged">
+                <div class="vdiff-diagram-legend">
+                  <span class="vdiff-legend-item"><span class="vdiff-swatch-ins"></span>追加（緑）</span>
+                  <span class="vdiff-legend-item"><span class="vdiff-swatch-mod"></span>変更（黄）</span>
+                  <span class="vdiff-legend-item"><span class="vdiff-swatch-del"></span>削除（赤・破線）</span>
+                </div>
+                <div class="vdiff-diagram-col">
+                  <div class="vdiff-mermaid-stage" data-vdiff-mermaid="${escapeHtml(mergedAnnotated)}" data-vdiff-mermaid-fallback="${escapeHtml(newSrc)}"></div>
+                </div>
+                ${detailNoteHtml}
+              </div>`
+            : ""
+        }
+        <div class="vdiff-diagram-pane" data-dpane="source">
+          <div class="vdiff-viewer" style="border-radius:0.35rem;">${sourceDiffHtml}</div>
+        </div>
+      </div>
+    `;
+
+    card.querySelectorAll(".vdiff-diagram-tab").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const targetTab = btn.getAttribute("data-dtab");
+        card.querySelectorAll(".vdiff-diagram-tab").forEach((b) => b.classList.toggle("is-active", b === btn));
+        card.querySelectorAll(".vdiff-diagram-pane").forEach((p) => {
+          p.classList.toggle("is-active", p.getAttribute("data-dpane") === targetTab);
+        });
+        renderVisibleMermaid(card, false);
+      });
+    });
+
+    return card;
+  }
+
+  /* --------------------------------------------------------------------------
+     Image / SVG Visual Diff Element (Side-by-Side / Slider / Difference Blend)
+     -------------------------------------------------------------------------- */
+  function extractSingleImage(el) {
+    if (!el || el.nodeType !== Node.ELEMENT_NODE) return null;
+    if (el.tagName === "IMG") return el;
+    if (el.tagName === "P" || el.tagName === "FIGURE") {
+      const imgs = el.querySelectorAll("img");
+      if (imgs.length === 1 && !(el.textContent || "").trim()) {
+        return imgs[0];
+      }
+    }
+    return null;
+  }
+
+  function buildImageDiffElement(oldImg, newImg, stats) {
+    stats.ins++;
+    stats.del++;
+
+    const oldUrl = resolveAssetUrl(oldImg);
+    const newUrl = resolveAssetUrl(newImg);
+    const alt = newImg.getAttribute("alt") || oldImg.getAttribute("alt") || "画像・図";
+
+    const card = document.createElement("div");
+    card.className = "vdiff-diagram-card";
+    card.setAttribute("data-vdiff-hunk", "1");
+
+    card.innerHTML = `
+      <div class="vdiff-diagram-header">
+        <div class="vdiff-diagram-title-wrap">
+          <span class="vdiff-diagram-title">図・画像差分: ${escapeHtml(alt)}</span>
+          <span class="vdiff-badge vdiff-badge--modified">画像更新</span>
+        </div>
+        <div class="vdiff-diagram-tabs" role="tablist">
+          <button type="button" class="vdiff-diagram-tab is-active" data-itab="split">並列比較</button>
+          <button type="button" class="vdiff-diagram-tab" data-itab="slider">スライダー比較</button>
+          <button type="button" class="vdiff-diagram-tab" data-itab="blend">重ね合わせ差分</button>
+        </div>
+      </div>
+      <div class="vdiff-diagram-body">
+        <div class="vdiff-diagram-pane is-active" data-ipane="split">
+          <div class="vdiff-diagram-split">
+            <div class="vdiff-diagram-col vdiff-diagram-col--old">
+              <div class="vdiff-diagram-col-label">旧バージョン (Before)</div>
+              <div class="vdiff-img-stage"><img src="${escapeHtml(oldUrl)}" alt="${escapeHtml(alt)} (旧)"></div>
+            </div>
+            <div class="vdiff-diagram-col vdiff-diagram-col--new">
+              <div class="vdiff-diagram-col-label">新バージョン (After)</div>
+              <div class="vdiff-img-stage"><img src="${escapeHtml(newUrl)}" alt="${escapeHtml(alt)} (新)"></div>
+            </div>
+          </div>
+        </div>
+        <div class="vdiff-diagram-pane" data-ipane="slider">
+          <div class="vdiff-img-stage" style="flex-direction:column;">
+            <div class="vdiff-slider-wrap">
+              <img src="${escapeHtml(oldUrl)}" alt="${escapeHtml(alt)} (旧)">
+              <div class="vdiff-slider-overlay" style="clip-path: inset(0 50% 0 0);">
+                <img src="${escapeHtml(newUrl)}" alt="${escapeHtml(alt)} (新)">
+              </div>
+              <div class="vdiff-slider-line" style="left: 50%;"></div>
+            </div>
+          </div>
+          <div class="vdiff-slider-controls">
+            <span>← 新バージョン</span>
+            <input type="range" min="0" max="100" value="50" aria-label="比較スライダー">
+            <span>旧バージョン →</span>
+          </div>
+        </div>
+        <div class="vdiff-diagram-pane" data-ipane="blend">
+          <div class="vdiff-img-stage" style="flex-direction:column;">
+            <div class="vdiff-blend-wrap">
+              <img src="${escapeHtml(oldUrl)}" alt="${escapeHtml(alt)} (旧)">
+              <img class="vdiff-blend-top" src="${escapeHtml(newUrl)}" alt="${escapeHtml(alt)} (新)">
+            </div>
+            <div class="vdiff-diagram-note" style="margin-top:0.65rem;">
+              同一部分は黒、差分がある領域ほど明るく色付いて強調表示されます（<code>mix-blend-mode: difference</code>）。
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    card.querySelectorAll(".vdiff-diagram-tab").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const targetTab = btn.getAttribute("data-itab");
+        card.querySelectorAll(".vdiff-diagram-tab").forEach((b) => b.classList.toggle("is-active", b === btn));
+        card.querySelectorAll(".vdiff-diagram-pane").forEach((p) => {
+          p.classList.toggle("is-active", p.getAttribute("data-ipane") === targetTab);
+        });
+      });
+    });
+
+    const sliderInput = card.querySelector('.vdiff-slider-controls input[type="range"]');
+    const overlay = card.querySelector(".vdiff-slider-overlay");
+    const line = card.querySelector(".vdiff-slider-line");
+    if (sliderInput && overlay && line) {
+      sliderInput.addEventListener("input", () => {
+        const pct = Number(sliderInput.value);
+        overlay.style.clipPath = `inset(0 ${100 - pct}% 0 0)`;
+        line.style.left = `${pct}%`;
+      });
+    }
+
+    return card;
   }
 
   /* --------------------------------------------------------------------------
@@ -478,6 +1183,10 @@
     return (2 * overlap) / (a.length + b.length);
   }
 
+  function isMermaidEl(el) {
+    return Boolean(el && el.nodeType === Node.ELEMENT_NODE && el.tagName === "PRE" && el.classList.contains("mermaid"));
+  }
+
   function isCodeBlockEl(el) {
     if (!el || el.nodeType !== Node.ELEMENT_NODE) return false;
     if (el.tagName === "PRE") return true;
@@ -486,7 +1195,6 @@
   }
 
   function extractCodeText(el) {
-    // For highlighttable (with line numbers), read only the code column
     const codeTd = el.querySelector("td.code pre, td.code code");
     if (codeTd) return codeTd.textContent || "";
     const pre = el.tagName === "PRE" ? el : el.querySelector("pre");
@@ -496,7 +1204,6 @@
   function extractCodeTitle(el) {
     const fn = el.querySelector(".filename");
     if (fn && fn.textContent.trim()) return fn.textContent.trim();
-    if (el.tagName === "PRE" && el.classList.contains("mermaid")) return "Mermaid 図 (ソース差分)";
     return "コードブロック差分";
   }
 
@@ -538,6 +1245,12 @@
       return false;
     }
     if (oldNode.tagName !== newNode.tagName) return false;
+    if (isMermaidEl(oldNode) && isMermaidEl(newNode)) {
+      return detectMermaidType(oldNode.textContent) === detectMermaidType(newNode.textContent);
+    }
+    if (extractSingleImage(oldNode) && extractSingleImage(newNode)) {
+      return true;
+    }
     if (isCodeBlockEl(oldNode) && isCodeBlockEl(newNode)) return true;
     if (
       oldNode.tagName === "TABLE" ||
@@ -550,7 +1263,6 @@
       return true;
     }
     if (oldNode.tagName === "DIV") {
-      // Only pair divs with compatible semantic role (e.g., admonition with admonition)
       const oldAdm = oldNode.classList.contains("admonition");
       const newAdm = newNode.classList.contains("admonition");
       if (oldAdm !== newAdm) return false;
@@ -582,9 +1294,13 @@
       const tag = node.tagName;
       if (tag === "BR" || tag === "IMG" || tag === "SVG" || tag === "INPUT") {
         const checkedKey = tag === "INPUT" ? (node.checked ? ":checked" : ":unchecked") : "";
+        const imgKey =
+          tag === "IMG"
+            ? `${node.getAttribute("data-vdiff-asset") || node.getAttribute("src") || ""}:${node.getAttribute("alt") || ""}`
+            : node.getAttribute("alt") || "";
         atoms.push({
           kind: "void",
-          key: `<${tag}${checkedKey}:${node.getAttribute("src") || node.getAttribute("alt") || ""}>`,
+          key: `<${tag}${checkedKey}:${imgKey}>`,
           node: node.cloneNode(true),
           ancestors: ancestors.slice(),
         });
@@ -666,7 +1382,6 @@
     while (i < ops.length) {
       const type = ops[i].type;
       if (type === "equal") {
-        // Use the new atom to preserve latest styling/links
         const atom = newAtoms[ops[i].newIndex];
         outEl.appendChild(wrapAtomWithAncestors(atom));
         i++;
@@ -728,6 +1443,16 @@
   }
 
   function diffPairedElements(oldEl, newEl, stats) {
+    if (isMermaidEl(oldEl) && isMermaidEl(newEl)) {
+      return buildMermaidDiffElement(oldEl, newEl, stats);
+    }
+
+    const oldImg = extractSingleImage(oldEl);
+    const newImg = extractSingleImage(newEl);
+    if (oldImg && newImg) {
+      return buildImageDiffElement(oldImg, newImg, stats);
+    }
+
     if (isCodeBlockEl(oldEl) && isCodeBlockEl(newEl)) {
       return buildCodeBlockDiffElement(oldEl, newEl, stats);
     }
@@ -748,7 +1473,10 @@
       }
     }
 
-    if (CONTAINER_TAGS.has(newEl.tagName) || (newEl.tagName === "LI" && (hasBlockChildren(oldEl) || hasBlockChildren(newEl)))) {
+    if (
+      CONTAINER_TAGS.has(newEl.tagName) ||
+      (newEl.tagName === "LI" && (hasBlockChildren(oldEl) || hasBlockChildren(newEl)))
+    ) {
       const shell = newEl.cloneNode(false);
       shell.appendChild(diffChildNodes(oldEl, newEl, stats));
       return shell;
@@ -758,7 +1486,6 @@
   }
 
   function pairModificationHunk(dels, ins) {
-    // Greedy monotonic pairing of best matching nodes
     const pairs = [];
     let jStart = 0;
     for (let i = 0; i < dels.length; i++) {
@@ -836,6 +1563,7 @@
     const wrapper = document.createElement("div");
     wrapper.className = "vdiff-rendered";
     wrapper.appendChild(frag);
+    hydrateVersionedImages(wrapper);
     return { element: wrapper, stats };
   }
 
@@ -918,7 +1646,6 @@
       hunkIndex: -1,
     };
 
-    // Determine initial Target (newer) and Base (older) versions
     const paramTo = resolveVersionRef(versions, params.get("to"));
     const paramFrom = resolveVersionRef(versions, params.get("from"));
 
@@ -978,7 +1705,9 @@
         ...Object.keys(targetVer.files || {}),
       ]);
       const items = [];
-      for (const path of Array.from(pathSet).sort((a, b) => (a !== "index.md") - (b !== "index.md") || a.localeCompare(b))) {
+      for (const path of Array.from(pathSet).sort(
+        (a, b) => (a !== "index.md") - (b !== "index.md") || a.localeCompare(b)
+      )) {
         const oldBlobSha = (baseVer.files || {})[path] || null;
         const newBlobSha = (targetVer.files || {})[path] || null;
         let status = "unchanged";
@@ -990,11 +1719,14 @@
           status = "deleted";
           stats = computeLineStats(getBlob(oldBlobSha).markdown, "");
         } else if (oldBlobSha !== newBlobSha) {
-          const oldMd = getBlob(oldBlobSha).markdown;
-          const newMd = getBlob(newBlobSha).markdown;
-          if (oldMd.replace(/\r\n/g, "\n") !== newMd.replace(/\r\n/g, "\n")) {
+          const oldBlob = getBlob(oldBlobSha);
+          const newBlob = getBlob(newBlobSha);
+          const mdChanged =
+            oldBlob.markdown.replace(/\r\n/g, "\n") !== newBlob.markdown.replace(/\r\n/g, "\n");
+          const htmlChanged = oldBlob.html !== newBlob.html;
+          if (mdChanged || htmlChanged) {
             status = "modified";
-            stats = computeLineStats(oldMd, newMd);
+            stats = mdChanged ? computeLineStats(oldBlob.markdown, newBlob.markdown) : { ins: 1, del: 1 };
           }
         }
         items.push({ path, title: getPageTitle(path), status, stats, oldBlobSha, newBlobSha });
@@ -1064,7 +1796,6 @@
         ? `<span style="color: var(--vdiff-muted); font-size: 0.7rem;">※ <code>mkdocs.yml</code> の <code>extra.version_diff.gitea_repo_url</code> を設定すると Gitea 比較画面へ直接リンクできます</span>`
         : "";
 
-      // Render diff body
       let diffNode = null;
       let diffHtml = "";
       let visualStats = activeFile ? activeFile.stats : { ins: 0, del: 0 };
@@ -1156,11 +1887,11 @@
       const viewerEl = container.querySelector("#vdiff-viewer");
       if (diffNode) {
         viewerEl.appendChild(diffNode);
+        renderVisibleMermaid(viewerEl, false);
       } else {
         viewerEl.innerHTML = diffHtml;
       }
 
-      // Wire events
       state.hunkIndex = -1;
       const hunks = Array.from(viewerEl.querySelectorAll("[data-vdiff-hunk='1']"));
 
@@ -1238,6 +1969,19 @@
       });
 
       syncUrl();
+    }
+
+    // Re-render Mermaid diagrams if user toggles Material light/dark mode
+    if (typeof MutationObserver === "function" && document.body) {
+      const themeObserver = new MutationObserver(() => {
+        if (state.mode === "rendered") {
+          render();
+        }
+      });
+      themeObserver.observe(document.body, {
+        attributes: true,
+        attributeFilter: ["data-md-color-scheme"],
+      });
     }
 
     render();

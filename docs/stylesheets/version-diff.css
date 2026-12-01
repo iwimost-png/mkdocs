@@ -622,3 +622,279 @@ tr.vdiff-hunk-sep td {
   border-color: var(--md-primary-fg-color);
   color: var(--md-primary-fg-color) !important;
 }
+
+
+/* =========================================================
+   Visual Diagram Diff (Mermaid Flowchart / Sequence / Images)
+   ========================================================= */
+
+.vdiff-diagram-card {
+  margin: 1rem 0;
+  border: 1px solid var(--vdiff-border);
+  border-radius: 0.5rem;
+  background: var(--vdiff-surface);
+  overflow: hidden;
+}
+
+.vdiff-diagram-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.6rem 0.9rem;
+  background: var(--vdiff-gutter-bg);
+  border-bottom: 1px solid var(--vdiff-border);
+}
+
+.vdiff-diagram-title-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.vdiff-diagram-title {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--md-typeset-color);
+}
+
+.vdiff-diagram-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.vdiff-diagram-tabs {
+  display: inline-flex;
+  border: 1px solid var(--vdiff-border);
+  border-radius: 0.35rem;
+  overflow: hidden;
+  background: var(--vdiff-bg);
+}
+
+.vdiff-diagram-tab {
+  border: none;
+  border-right: 1px solid var(--vdiff-border);
+  background: transparent;
+  color: var(--md-typeset-color);
+  padding: 0.3rem 0.6rem;
+  font-size: 0.7rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.vdiff-diagram-tab:last-child {
+  border-right: none;
+}
+
+.vdiff-diagram-tab.is-active {
+  background: var(--md-primary-fg-color);
+  color: var(--md-primary-bg-color);
+}
+
+.vdiff-diagram-body {
+  padding: 0.9rem;
+  background: var(--vdiff-bg);
+}
+
+.vdiff-diagram-pane {
+  display: none;
+}
+
+.vdiff-diagram-pane.is-active {
+  display: block;
+}
+
+.vdiff-diagram-split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.85rem;
+  align-items: stretch;
+}
+
+@media (max-width: 900px) {
+  .vdiff-diagram-split {
+    grid-template-columns: 1fr;
+  }
+}
+
+.vdiff-diagram-col {
+  border: 1px solid var(--vdiff-border);
+  border-radius: 0.4rem;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: var(--vdiff-bg);
+}
+
+.vdiff-diagram-col--old {
+  border-color: var(--vdiff-del-border);
+}
+
+.vdiff-diagram-col--new {
+  border-color: var(--vdiff-ins-border);
+}
+
+.vdiff-diagram-col-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0.35rem 0.65rem;
+  border-bottom: 1px solid var(--vdiff-border);
+}
+
+.vdiff-diagram-col--old .vdiff-diagram-col-label {
+  background: var(--vdiff-del-block-bg);
+  color: var(--vdiff-del-text);
+  border-bottom-color: var(--vdiff-del-border);
+}
+
+.vdiff-diagram-col--new .vdiff-diagram-col-label {
+  background: var(--vdiff-ins-block-bg);
+  color: var(--vdiff-ins-text);
+  border-bottom-color: var(--vdiff-ins-border);
+}
+
+.vdiff-mermaid-stage {
+  padding: 0.85rem;
+  overflow-x: auto;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 110px;
+  flex: 1;
+}
+
+.vdiff-mermaid-stage svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.vdiff-diagram-note {
+  margin-top: 0.65rem;
+  padding: 0.55rem 0.75rem;
+  border-radius: 0.35rem;
+  background: var(--vdiff-surface);
+  border: 1px solid var(--vdiff-border);
+  font-size: 0.72rem;
+  color: var(--vdiff-muted);
+}
+
+.vdiff-diagram-note ul {
+  margin: 0.35rem 0 0 1.2rem;
+  padding: 0;
+}
+
+.vdiff-diagram-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  font-size: 0.7rem;
+  margin-bottom: 0.65rem;
+  color: var(--vdiff-muted);
+}
+
+.vdiff-swatch-mod {
+  display: inline-block;
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 2px;
+  background: var(--vdiff-mod-bg);
+  border: 1px solid #d97706;
+}
+
+/* Single added / deleted / unchanged Mermaid container inside rendered diff */
+.vdiff-mermaid-single {
+  margin: 0.75rem 0;
+  border: 1px solid var(--vdiff-border);
+  border-radius: 0.4rem;
+  background: var(--vdiff-bg);
+  overflow: hidden;
+}
+
+/* Image / SVG comparison views */
+.vdiff-img-stage {
+  padding: 0.75rem;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  background: var(--vdiff-surface);
+  min-height: 140px;
+}
+
+.vdiff-img-stage img {
+  max-width: 100%;
+  height: auto;
+  display: block;
+}
+
+.vdiff-slider-wrap {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  border: 1px solid var(--vdiff-border);
+  border-radius: 0.35rem;
+  overflow: hidden;
+  background: var(--vdiff-bg);
+}
+
+.vdiff-slider-wrap img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.vdiff-slider-overlay {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.vdiff-slider-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--md-primary-fg-color);
+  box-shadow: 0 0 6px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+
+.vdiff-slider-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 0.65rem;
+  font-size: 0.74rem;
+}
+
+.vdiff-slider-controls input[type="range"] {
+  flex: 1;
+}
+
+.vdiff-blend-wrap {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  border: 1px solid var(--vdiff-border);
+  border-radius: 0.35rem;
+  overflow: hidden;
+  background: #ffffff;
+}
+
+.vdiff-blend-wrap img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.vdiff-blend-top {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  mix-blend-mode: difference;
+}

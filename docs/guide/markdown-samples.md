@@ -72,9 +72,9 @@ if __name__ == "__main__":
 - [x] サンプルページの作成
 - [x] バージョン間の差分ハイライト確認用データを整備
 
-## Mermaid 図
+## Mermaid 図（フローチャート）
 
-フローチャートやシーケンス図を Markdown 内に直接記述できます。
+フローチャートを Markdown 内に直接記述できます。バージョン比較画面では、追加・変更・削除されたノードと接続線が色分け表示されます。
 
 ```mermaid
 flowchart LR
@@ -84,7 +84,29 @@ flowchart LR
     C --> E[ブラウザで自動リロード確認]
     D --> F[site/ を Gitea Pages 等へ公開]
     D --> G[バージョン比較画面で差分確認]
+    D --> H[手動 ZIP バックアップ]
 ```
+
+## Mermaid 図（シーケンス図）
+
+処理の流れをシーケンス図として記述できます。バージョン比較画面では、追加されたやり取りが緑帯・削除されたやり取りが赤帯でハイライトされます。
+
+```mermaid
+sequenceDiagram
+    participant U as 作成者
+    participant G as Gitea
+    participant CI as Gitea Actions
+    U->>G: Markdown を編集して push
+    G->>CI: ビルドジョブを起動 (fetch-depth: 0)
+    CI->>CI: mkdocs build --strict を実行
+    CI-->>U: 成果物を手動でダウンロード確認
+```
+
+## システム構成図（SVG 画像）
+
+SVG や PNG などの図・画像ファイルも各コミット時点の履歴を保持し、並列比較・スライダー比較・重ね合わせ差分で確認できます。
+
+![システム構成図](../images/architecture.svg)
 
 ## 脚注
 
