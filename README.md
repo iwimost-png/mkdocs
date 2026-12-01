@@ -1,13 +1,17 @@
-# MkDocs 動作確認用テンプレート
+# MkDocs 動作確認用テンプレート（Gitea バージョン差分比較対応）
 
 MkDocs と Material for MkDocs を使用したドキュメントサイトの動作確認用一式です。
+ビルド時に Git / Gitea のバージョン履歴（タグ・コミット）を取り込み、サイト上で任意の2バージョン間の差分を色付き（追加＝緑／削除＝赤）で比較できます。
 
 ## 構成
 
 - `mkdocs.yml` — MkDocs / Material for MkDocs 設定ファイル
+- `hooks/version_history.py` — ビルド時に Git 履歴・事前レンダリング HTML を `site/assets/version-history.json` へ出力するフック
+- `docs/version-diff.md` — バージョン比較ページ
+- `docs/javascripts/version-diff.js` / `docs/stylesheets/version-diff.css` — レンダリング差分・ソース差分（Unified / Side-by-Side）ビューア
+- `.gitea/workflows/build-docs.yml` — Gitea Actions 用ビルドワークフロー（`fetch-depth: 0` 設定済み）
 - `requirements.txt` — Python 依存パッケージ
 - `docs/` — サンプルドキュメント（Markdown、カスタム CSS）
-- `.gitignore` — `.venv/` や `site/` などの除外設定
 
 ## 動作確認手順
 
@@ -19,6 +23,18 @@ MkDocs と Material for MkDocs を使用したドキュメントサイトの動�
 
 # 静的サイトビルド（site/ に出力）
 .\.venv\Scripts\mkdocs.exe build --strict
+```
+
+起動後、上部タブの **「バージョン比較」**（`http://127.0.0.1:8000/version-diff/`）を開くと、サンプルタグ（`v1.0.0` / `v1.1.0` / `v2.0.0`）間の色付き差分を確認できます。
+
+### Gitea リポジトリとの連携
+
+`mkdocs.yml` の `extra.version_diff.gitea_repo_url` に Gitea リポジトリ URL を指定すると、差分比較画面から Gitea の比較画面（`/compare/<旧>...<新>`）や対象コミットのファイルページへ直接リンクされます。
+
+```yaml
+extra:
+  version_diff:
+    gitea_repo_url: https://gitea.example.com/owner/repo
 ```
 
 ### 新規環境で最初からセットアップする場合
