@@ -80,11 +80,11 @@ if __name__ == "__main__":
 flowchart LR
     A[docs/*.md を編集] --> B{確認方法}
     B -->|開発中| C[mkdocs serve]
-    B -->|公開前| D[mkdocs build --strict]
+    B -->|公開前| D[mkdocs build --strict --clean]
     C --> E[ブラウザで自動リロード確認]
-    D --> F[site/ を Gitea Pages 等へ公開]
+    D --> F[Gitea Actions で自動デプロイ]
     D --> G[バージョン比較画面で差分確認]
-    D --> H[手動 ZIP バックアップ]
+    G --> I[図・シーケンスの視覚差分を確認]
 ```
 
 ## Mermaid 図（シーケンス図）
@@ -96,10 +96,13 @@ sequenceDiagram
     participant U as 作成者
     participant G as Gitea
     participant CI as Gitea Actions
-    U->>G: Markdown を編集して push
+    participant S as MkDocs サイト
+    U->>G: Markdown・図を編集してタグ (v2.2.0) を push
     G->>CI: ビルドジョブを起動 (fetch-depth: 0)
+    CI->>CI: Git 履歴から version-history.json と図履歴を生成
     CI->>CI: mkdocs build --strict を実行
-    CI-->>U: 成果物を手動でダウンロード確認
+    CI->>S: 静的サイトを自動デプロイ
+    U->>S: 2バージョンの図・文章差分を色付きで閲覧
 ```
 
 ## システム構成図（SVG 画像）

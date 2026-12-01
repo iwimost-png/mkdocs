@@ -1,34 +1,44 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 260" width="760" height="260" role="img" aria-label="システム構成図 (v2.1.0)">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 260" width="760" height="260" role="img" aria-label="システム構成図 (v2.2.0)">
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
     </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#16a34a"/>
+    </marker>
   </defs>
   <rect x="0" y="0" width="760" height="260" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
-  <text x="24" y="34" font-family="sans-serif" font-size="16" font-weight="700" fill="#1e293b">ドキュメント配信構成図（v2.1.0）</text>
+  <text x="24" y="34" font-family="sans-serif" font-size="16" font-weight="700" fill="#1e293b">ドキュメント配信構成図（v2.2.0：自動配信・差分比較対応）</text>
 
   <!-- Node 1: Author -->
-  <rect x="30" y="90" width="140" height="80" rx="10" fill="#e0e7ff" stroke="#4f46e5" stroke-width="2"/>
-  <text x="100" y="126" text-anchor="middle" font-family="sans-serif" font-size="14" font-weight="700" fill="#1e1b4b">作成者</text>
-  <text x="100" y="148" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#3730a3">Markdown 編集</text>
+  <rect x="30" y="62" width="140" height="74" rx="10" fill="#e0e7ff" stroke="#4f46e5" stroke-width="2"/>
+  <text x="100" y="95" text-anchor="middle" font-family="sans-serif" font-size="14" font-weight="700" fill="#1e1b4b">作成者</text>
+  <text x="100" y="116" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#3730a3">Markdown・図を編集</text>
 
   <!-- Node 2: Gitea -->
-  <rect x="220" y="90" width="150" height="80" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="2"/>
-  <text x="295" y="126" text-anchor="middle" font-family="sans-serif" font-size="14" font-weight="700" fill="#14532d">Gitea</text>
-  <text x="295" y="148" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#166534">Git 履歴・タグ管理</text>
+  <rect x="220" y="62" width="150" height="74" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="2"/>
+  <text x="295" y="95" text-anchor="middle" font-family="sans-serif" font-size="14" font-weight="700" fill="#14532d">Gitea</text>
+  <text x="295" y="116" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#166534">Git 履歴・タグ管理</text>
 
-  <!-- Node 3: MkDocs Build -->
-  <rect x="420" y="90" width="140" height="80" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="2"/>
-  <text x="490" y="126" text-anchor="middle" font-family="sans-serif" font-size="14" font-weight="700" fill="#78350f">MkDocs</text>
-  <text x="490" y="148" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#92400e">静的ビルド</text>
+  <!-- Node 3: Gitea Actions + MkDocs -->
+  <rect x="420" y="62" width="145" height="74" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="2"/>
+  <text x="492" y="95" text-anchor="middle" font-family="sans-serif" font-size="14" font-weight="700" fill="#78350f">Gitea Actions</text>
+  <text x="492" y="116" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#92400e">MkDocs 自動ビルド</text>
 
-  <!-- Node 4: Hosting -->
-  <rect x="610" y="90" width="120" height="80" rx="10" fill="#e2e8f0" stroke="#64748b" stroke-width="2"/>
-  <text x="670" y="126" text-anchor="middle" font-family="sans-serif" font-size="14" font-weight="700" fill="#0f172a">手動公開</text>
-  <text x="670" y="148" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#475569">Web サーバー</text>
+  <!-- Node 4: Auto Deploy -->
+  <rect x="612" y="62" width="122" height="74" rx="10" fill="#dbeafe" stroke="#2563eb" stroke-width="2"/>
+  <text x="673" y="95" text-anchor="middle" font-family="sans-serif" font-size="14" font-weight="700" fill="#1e3a8a">自動公開</text>
+  <text x="673" y="116" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#1d4ed8">Gitea Pages</text>
+
+  <!-- New Node 5: History Hook & Diff Viewer -->
+  <rect x="420" y="166" width="314" height="68" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="2.5"/>
+  <text x="577" y="196" text-anchor="middle" font-family="sans-serif" font-size="14" font-weight="700" fill="#14532d">履歴抽出フック + 色付き差分ビューア</text>
+  <text x="577" y="217" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#166534">文章・フローチャート・シーケンス図・画像を視覚比較</text>
 
   <!-- Arrows -->
-  <line x1="170" y1="130" x2="218" y2="130" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
-  <line x1="370" y1="130" x2="418" y2="130" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
-  <line x1="560" y1="130" x2="608" y2="130" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="170" y1="99" x2="218" y2="99" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="370" y1="99" x2="418" y2="99" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="565" y1="99" x2="610" y2="99" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="492" y1="136" x2="492" y2="164" stroke="#16a34a" stroke-width="2.5" marker-end="url(#arrow-green)"/>
+  <line x1="673" y1="166" x2="673" y2="138" stroke="#16a34a" stroke-width="2.5" marker-end="url(#arrow-green)"/>
 </svg>
