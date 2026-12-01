@@ -1,0 +1,624 @@
+/* =========================================================
+   MkDocs Version Diff Viewer (Light & Dark Mode Support)
+   ========================================================= */
+
+:root,
+[data-md-color-scheme="default"] {
+  --vdiff-bg: #ffffff;
+  --vdiff-surface: #f8fafc;
+  --vdiff-border: #e2e8f0;
+  --vdiff-muted: #64748b;
+
+  --vdiff-ins-bg: #dcfce7;
+  --vdiff-ins-word: #86efac;
+  --vdiff-ins-border: #16a34a;
+  --vdiff-ins-text: #14532d;
+  --vdiff-ins-block-bg: #f0fdf4;
+
+  --vdiff-del-bg: #fee2e2;
+  --vdiff-del-word: #fca5a5;
+  --vdiff-del-border: #dc2626;
+  --vdiff-del-text: #7f1d1d;
+  --vdiff-del-block-bg: #fef2f2;
+
+  --vdiff-mod-bg: #fef3c7;
+  --vdiff-mod-text: #92400e;
+
+  --vdiff-gutter-bg: #f1f5f9;
+  --vdiff-gutter-text: #64748b;
+  --vdiff-hunk-bg: #eff6ff;
+  --vdiff-hunk-text: #1d4ed8;
+  --vdiff-focus-ring: #3b82f6;
+}
+
+[data-md-color-scheme="slate"] {
+  --vdiff-bg: #1e212b;
+  --vdiff-surface: #252936;
+  --vdiff-border: #363c4f;
+  --vdiff-muted: #94a3b8;
+
+  --vdiff-ins-bg: rgba(34, 197, 94, 0.22);
+  --vdiff-ins-word: rgba(34, 197, 94, 0.45);
+  --vdiff-ins-border: #22c55e;
+  --vdiff-ins-text: #bbf7d0;
+  --vdiff-ins-block-bg: rgba(34, 197, 94, 0.12);
+
+  --vdiff-del-bg: rgba(239, 68, 68, 0.24);
+  --vdiff-del-word: rgba(239, 68, 68, 0.48);
+  --vdiff-del-border: #ef4444;
+  --vdiff-del-text: #fecaca;
+  --vdiff-del-block-bg: rgba(239, 68, 68, 0.13);
+
+  --vdiff-mod-bg: rgba(245, 158, 11, 0.2);
+  --vdiff-mod-text: #fde68a;
+
+  --vdiff-gutter-bg: #1a1d26;
+  --vdiff-gutter-text: #94a3b8;
+  --vdiff-hunk-bg: rgba(59, 130, 246, 0.16);
+  --vdiff-hunk-text: #93c5fd;
+  --vdiff-focus-ring: #60a5fa;
+}
+
+/* Container & Control Panel */
+.vdiff-root {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  margin-top: 0.5rem;
+}
+
+.vdiff-card {
+  background: var(--vdiff-surface);
+  border: 1px solid var(--vdiff-border);
+  border-radius: 0.5rem;
+  padding: 1rem 1.15rem;
+}
+
+.vdiff-controls-grid {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 0.75rem;
+  align-items: end;
+}
+
+@media (max-width: 760px) {
+  .vdiff-controls-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.vdiff-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+.vdiff-field label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--vdiff-muted);
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.vdiff-dot-del,
+.vdiff-dot-ins {
+  display: inline-block;
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+}
+
+.vdiff-dot-del {
+  background: var(--vdiff-del-border);
+}
+
+.vdiff-dot-ins {
+  background: var(--vdiff-ins-border);
+}
+
+.vdiff-select {
+  width: 100%;
+  padding: 0.45rem 0.65rem;
+  font-size: 0.78rem;
+  border-radius: 0.35rem;
+  border: 1px solid var(--vdiff-border);
+  background: var(--vdiff-bg);
+  color: var(--md-typeset-color);
+  font-family: inherit;
+}
+
+.vdiff-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  padding: 0.45rem 0.75rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  border-radius: 0.35rem;
+  border: 1px solid var(--vdiff-border);
+  background: var(--vdiff-bg);
+  color: var(--md-typeset-color);
+  cursor: pointer;
+  text-decoration: none !important;
+  transition: background-color 0.15s, border-color 0.15s;
+  white-space: nowrap;
+}
+
+.vdiff-btn:hover {
+  border-color: var(--md-primary-fg-color);
+  color: var(--md-primary-fg-color);
+}
+
+.vdiff-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.vdiff-btn--primary {
+  background: var(--md-primary-fg-color);
+  border-color: var(--md-primary-fg-color);
+  color: var(--md-primary-bg-color) !important;
+}
+
+.vdiff-btn--primary:hover {
+  opacity: 0.9;
+  color: var(--md-primary-bg-color) !important;
+}
+
+.vdiff-subcontrols {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-top: 0.85rem;
+  padding-top: 0.75rem;
+  border-top: 1px dashed var(--vdiff-border);
+  font-size: 0.75rem;
+}
+
+.vdiff-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  cursor: pointer;
+  user-select: none;
+}
+
+.vdiff-gitea-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.vdiff-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  font-size: 0.72rem;
+  color: var(--vdiff-muted);
+  margin-top: 0.6rem;
+}
+
+.vdiff-meta-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.2rem 0.5rem;
+  border-radius: 999px;
+  background: var(--vdiff-bg);
+  border: 1px solid var(--vdiff-border);
+}
+
+/* Changed files list */
+.vdiff-files-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.65rem;
+}
+
+.vdiff-files-title {
+  font-size: 0.82rem;
+  font-weight: 700;
+  margin: 0;
+}
+
+.vdiff-files-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.vdiff-file-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.35rem 0.65rem;
+  border-radius: 0.4rem;
+  border: 1px solid var(--vdiff-border);
+  background: var(--vdiff-bg);
+  color: var(--md-typeset-color);
+  font-size: 0.74rem;
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.vdiff-file-pill:hover {
+  border-color: var(--md-primary-fg-color);
+}
+
+.vdiff-file-pill.is-active {
+  border-color: var(--md-primary-fg-color);
+  box-shadow: 0 0 0 2px rgba(63, 81, 181, 0.2);
+  font-weight: 700;
+}
+
+.vdiff-badge {
+  display: inline-block;
+  font-size: 0.65rem;
+  font-weight: 700;
+  padding: 0.08rem 0.38rem;
+  border-radius: 0.25rem;
+  line-height: 1.4;
+}
+
+.vdiff-badge--added {
+  background: var(--vdiff-ins-bg);
+  color: var(--vdiff-ins-text);
+}
+
+.vdiff-badge--deleted {
+  background: var(--vdiff-del-bg);
+  color: var(--vdiff-del-text);
+}
+
+.vdiff-badge--modified {
+  background: var(--vdiff-mod-bg);
+  color: var(--vdiff-mod-text);
+}
+
+.vdiff-badge--unchanged {
+  background: var(--vdiff-gutter-bg);
+  color: var(--vdiff-muted);
+}
+
+.vdiff-stat-ins {
+  color: var(--vdiff-ins-border);
+  font-weight: 700;
+  font-family: var(--md-code-font-family);
+}
+
+.vdiff-stat-del {
+  color: var(--vdiff-del-border);
+  font-weight: 700;
+  font-family: var(--md-code-font-family);
+}
+
+/* Mode tabs & Toolbar */
+.vdiff-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.65rem 0.9rem;
+  background: var(--vdiff-surface);
+  border: 1px solid var(--vdiff-border);
+  border-bottom: none;
+  border-radius: 0.5rem 0.5rem 0 0;
+}
+
+.vdiff-mode-tabs {
+  display: inline-flex;
+  border: 1px solid var(--vdiff-border);
+  border-radius: 0.35rem;
+  overflow: hidden;
+  background: var(--vdiff-bg);
+}
+
+.vdiff-mode-tab {
+  border: none;
+  border-right: 1px solid var(--vdiff-border);
+  background: transparent;
+  color: var(--md-typeset-color);
+  padding: 0.4rem 0.75rem;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.vdiff-mode-tab:last-child {
+  border-right: none;
+}
+
+.vdiff-mode-tab.is-active {
+  background: var(--md-primary-fg-color);
+  color: var(--md-primary-bg-color);
+}
+
+.vdiff-toolbar-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 0.74rem;
+}
+
+.vdiff-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 0.72rem;
+}
+
+.vdiff-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.vdiff-swatch-ins {
+  display: inline-block;
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 2px;
+  background: var(--vdiff-ins-bg);
+  border: 1px solid var(--vdiff-ins-border);
+}
+
+.vdiff-swatch-del {
+  display: inline-block;
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 2px;
+  background: var(--vdiff-del-bg);
+  border: 1px solid var(--vdiff-del-border);
+}
+
+/* Diff Viewport */
+.vdiff-viewer {
+  background: var(--vdiff-bg);
+  border: 1px solid var(--vdiff-border);
+  border-radius: 0 0 0.5rem 0.5rem;
+  overflow-x: auto;
+}
+
+.vdiff-rendered {
+  padding: 1.25rem 1.5rem;
+}
+
+/* Rendered Visual Diff Highlights */
+ins.vdiff-ins {
+  background: var(--vdiff-ins-bg);
+  color: var(--vdiff-ins-text);
+  text-decoration: none;
+  border-bottom: 2px solid var(--vdiff-ins-border);
+  border-radius: 2px;
+  padding: 0.04em 0.18em;
+}
+
+del.vdiff-del {
+  background: var(--vdiff-del-bg);
+  color: var(--vdiff-del-text);
+  text-decoration: line-through;
+  text-decoration-color: var(--vdiff-del-border);
+  border-radius: 2px;
+  padding: 0.04em 0.18em;
+}
+
+.vdiff-block-ins {
+  background: var(--vdiff-ins-block-bg) !important;
+  border-left: 4px solid var(--vdiff-ins-border) !important;
+  padding: 0.35rem 0.75rem !important;
+  margin: 0.5rem 0 !important;
+  border-radius: 0 0.3rem 0.3rem 0;
+}
+
+.vdiff-block-del {
+  background: var(--vdiff-del-block-bg) !important;
+  border-left: 4px solid var(--vdiff-del-border) !important;
+  padding: 0.35rem 0.75rem !important;
+  margin: 0.5rem 0 !important;
+  border-radius: 0 0.3rem 0.3rem 0;
+  opacity: 0.92;
+}
+
+.vdiff-block-del > p,
+.vdiff-block-del > li,
+li.vdiff-block-del {
+  text-decoration: line-through;
+  text-decoration-color: var(--vdiff-del-border);
+}
+
+tr.vdiff-row-ins td,
+tr.vdiff-row-ins th {
+  background: var(--vdiff-ins-block-bg) !important;
+  border-left: 3px solid var(--vdiff-ins-border);
+}
+
+tr.vdiff-row-del td,
+tr.vdiff-row-del th {
+  background: var(--vdiff-del-block-bg) !important;
+  color: var(--vdiff-del-text);
+  text-decoration: line-through;
+}
+
+.vdiff-code-diff {
+  font-family: var(--md-code-font-family);
+  font-size: 0.74rem;
+  line-height: 1.5;
+  border: 1px solid var(--vdiff-border);
+  border-radius: 0.35rem;
+  overflow-x: auto;
+  margin: 0.75rem 0;
+  background: var(--vdiff-surface);
+}
+
+.vdiff-code-diff-header {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--vdiff-muted);
+  padding: 0.3rem 0.65rem;
+  border-bottom: 1px solid var(--vdiff-border);
+  background: var(--vdiff-gutter-bg);
+}
+
+.vdiff-code-line {
+  display: flex;
+  padding: 0.05rem 0.65rem;
+  white-space: pre;
+}
+
+.vdiff-code-line.is-ins {
+  background: var(--vdiff-ins-bg);
+  color: var(--vdiff-ins-text);
+}
+
+.vdiff-code-line.is-del {
+  background: var(--vdiff-del-bg);
+  color: var(--vdiff-del-text);
+}
+
+.vdiff-code-marker {
+  display: inline-block;
+  width: 1.2rem;
+  flex-shrink: 0;
+  user-select: none;
+  font-weight: 700;
+}
+
+/* Active hunk highlight for prev/next navigation */
+.vdiff-hunk-active {
+  outline: 2px solid var(--vdiff-focus-ring) !important;
+  outline-offset: 2px;
+}
+
+/* Markdown Source Diff Table (Unified & Side-by-Side) */
+.vdiff-source-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--md-code-font-family);
+  font-size: 0.72rem;
+  line-height: 1.55;
+  margin: 0 !important;
+}
+
+.vdiff-source-table td {
+  padding: 0.08rem 0.5rem !important;
+  border: none !important;
+  vertical-align: top;
+}
+
+.vdiff-ln {
+  width: 3rem;
+  min-width: 2.6rem;
+  text-align: right;
+  color: var(--vdiff-gutter-text);
+  background: var(--vdiff-gutter-bg);
+  user-select: none;
+  border-right: 1px solid var(--vdiff-border) !important;
+}
+
+.vdiff-sign {
+  width: 1.4rem;
+  text-align: center;
+  user-select: none;
+  font-weight: 700;
+}
+
+.vdiff-code {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.vdiff-split-code {
+  width: 44%;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.vdiff-split-divider {
+  border-left: 1px solid var(--vdiff-border) !important;
+}
+
+tr.vdiff-src-ins td.vdiff-sign,
+tr.vdiff-src-ins td.vdiff-code,
+td.vdiff-cell-ins {
+  background: var(--vdiff-ins-bg);
+  color: var(--vdiff-ins-text);
+}
+
+tr.vdiff-src-del td.vdiff-sign,
+tr.vdiff-src-del td.vdiff-code,
+td.vdiff-cell-del {
+  background: var(--vdiff-del-bg);
+  color: var(--vdiff-del-text);
+}
+
+td.vdiff-cell-empty {
+  background: var(--vdiff-gutter-bg);
+  opacity: 0.55;
+}
+
+.vdiff-word-ins {
+  background: var(--vdiff-ins-word);
+  border-radius: 2px;
+  padding: 0 1px;
+}
+
+.vdiff-word-del {
+  background: var(--vdiff-del-word);
+  border-radius: 2px;
+  padding: 0 1px;
+}
+
+tr.vdiff-hunk-sep td {
+  background: var(--vdiff-hunk-bg);
+  color: var(--vdiff-hunk-text);
+  font-size: 0.68rem;
+  padding: 0.25rem 0.65rem !important;
+  border-top: 1px solid var(--vdiff-border) !important;
+  border-bottom: 1px solid var(--vdiff-border) !important;
+}
+
+.vdiff-empty-state {
+  padding: 2rem 1.25rem;
+  text-align: center;
+  color: var(--vdiff-muted);
+  font-size: 0.82rem;
+}
+
+/* Per-page quick button injected onto normal docs pages */
+.vdiff-page-action-bar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 0.5rem;
+}
+
+.vdiff-page-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 0.28rem 0.65rem;
+  border-radius: 999px;
+  border: 1px solid var(--vdiff-border);
+  background: var(--vdiff-surface);
+  color: var(--md-typeset-color) !important;
+  text-decoration: none !important;
+  transition: border-color 0.15s, color 0.15s;
+}
+
+.vdiff-page-action:hover {
+  border-color: var(--md-primary-fg-color);
+  color: var(--md-primary-fg-color) !important;
+}

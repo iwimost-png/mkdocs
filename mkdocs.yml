@@ -1,0 +1,96 @@
+site_name: MkDocs サンプルドキュメント
+site_description: MkDocs と Material for MkDocs の動作確認用サンプルサイト
+# GitHub Pages などに公開する場合は site_url を設定してください
+# site_url: https://example.github.io/mkdocs/
+
+theme:
+  name: material
+  language: ja
+  palette:
+    # ライトモード
+    - scheme: default
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-7
+        name: ダークモードに切り替え
+    # ダークモード
+    - scheme: slate
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-4
+        name: ライトモードに切り替え
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.tabs.link
+
+plugins:
+  - search:
+      lang:
+        - ja
+        - en
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.tasklist:
+      custom_checkbox: true
+
+hooks:
+  - hooks/version_history.py
+
+extra:
+  version_diff:
+    # Gitea で運用する場合はリポジトリ URL を設定すると比較画面への直接リンクが表示されます
+    # gitea_repo_url: https://gitea.example.com/owner/repo
+    max_commits: 50
+    include_working_tree: true
+    exclude_pages:
+      - version-diff.md
+
+extra_css:
+  - stylesheets/extra.css
+  - stylesheets/version-diff.css
+
+extra_javascript:
+  - javascripts/version-diff.js
+
+nav:
+  - ホーム: index.md
+  - ガイド:
+      - はじめに: guide/getting-started.md
+      - Markdown 表現サンプル: guide/markdown-samples.md
+      - Gitea バージョン比較ガイド: guide/gitea-version-diff.md
+  - リファレンス:
+      - 設定と構成: reference/configuration.md
+      - よくある質問 (FAQ): reference/faq.md
+  - バージョン比較: version-diff.md
