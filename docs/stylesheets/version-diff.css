@@ -24,6 +24,12 @@
   --vdiff-mod-bg: #fef3c7;
   --vdiff-mod-text: #92400e;
 
+  --vdiff-fg: var(--md-typeset-color, #1e293b);
+  --vdiff-primary: var(--md-primary-fg-color, #4051b5);
+  --vdiff-primary-fg: var(--md-primary-bg-color, #ffffff);
+  --vdiff-accent: var(--md-accent-fg-color, var(--vdiff-primary));
+  --vdiff-mono: var(--md-code-font-family, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+
   --vdiff-gutter-bg: #f1f5f9;
   --vdiff-gutter-text: #64748b;
   --vdiff-hunk-bg: #eff6ff;
@@ -51,6 +57,12 @@
 
   --vdiff-mod-bg: rgba(245, 158, 11, 0.2);
   --vdiff-mod-text: #fde68a;
+
+  --vdiff-fg: var(--md-typeset-color, #e2e8f0);
+  --vdiff-primary: var(--md-primary-fg-color, #60a5fa);
+  --vdiff-primary-fg: var(--md-primary-bg-color, #0f172a);
+  --vdiff-accent: var(--md-accent-fg-color, var(--vdiff-primary));
+  --vdiff-mono: var(--md-code-font-family, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
 
   --vdiff-gutter-bg: #1a1d26;
   --vdiff-gutter-text: #94a3b8;
@@ -126,7 +138,7 @@
   border-radius: 0.35rem;
   border: 1px solid var(--vdiff-border);
   background: var(--vdiff-bg);
-  color: var(--md-typeset-color);
+  color: var(--vdiff-fg);
   font-family: inherit;
 }
 
@@ -141,7 +153,7 @@
   border-radius: 0.35rem;
   border: 1px solid var(--vdiff-border);
   background: var(--vdiff-bg);
-  color: var(--md-typeset-color);
+  color: var(--vdiff-fg);
   cursor: pointer;
   text-decoration: none !important;
   transition: background-color 0.15s, border-color 0.15s;
@@ -149,8 +161,8 @@
 }
 
 .vdiff-btn:hover {
-  border-color: var(--md-primary-fg-color);
-  color: var(--md-primary-fg-color);
+  border-color: var(--vdiff-primary);
+  color: var(--vdiff-primary);
 }
 
 .vdiff-btn:disabled {
@@ -159,14 +171,14 @@
 }
 
 .vdiff-btn--primary {
-  background: var(--md-primary-fg-color);
-  border-color: var(--md-primary-fg-color);
-  color: var(--md-primary-bg-color) !important;
+  background: var(--vdiff-primary);
+  border-color: var(--vdiff-primary);
+  color: var(--vdiff-primary-fg) !important;
 }
 
 .vdiff-btn--primary:hover {
   opacity: 0.9;
-  color: var(--md-primary-bg-color) !important;
+  color: var(--vdiff-primary-fg) !important;
 }
 
 .vdiff-subcontrols {
@@ -245,18 +257,18 @@
   border-radius: 0.4rem;
   border: 1px solid var(--vdiff-border);
   background: var(--vdiff-bg);
-  color: var(--md-typeset-color);
+  color: var(--vdiff-fg);
   font-size: 0.74rem;
   cursor: pointer;
   transition: border-color 0.15s, box-shadow 0.15s;
 }
 
 .vdiff-file-pill:hover {
-  border-color: var(--md-primary-fg-color);
+  border-color: var(--vdiff-primary);
 }
 
 .vdiff-file-pill.is-active {
-  border-color: var(--md-primary-fg-color);
+  border-color: var(--vdiff-primary);
   box-shadow: 0 0 0 2px rgba(63, 81, 181, 0.2);
   font-weight: 700;
 }
@@ -293,13 +305,13 @@
 .vdiff-stat-ins {
   color: var(--vdiff-ins-border);
   font-weight: 700;
-  font-family: var(--md-code-font-family);
+  font-family: var(--vdiff-mono);
 }
 
 .vdiff-stat-del {
   color: var(--vdiff-del-border);
   font-weight: 700;
-  font-family: var(--md-code-font-family);
+  font-family: var(--vdiff-mono);
 }
 
 /* Mode tabs & Toolbar */
@@ -328,7 +340,7 @@
   border: none;
   border-right: 1px solid var(--vdiff-border);
   background: transparent;
-  color: var(--md-typeset-color);
+  color: var(--vdiff-fg);
   padding: 0.4rem 0.75rem;
   font-size: 0.74rem;
   font-weight: 600;
@@ -340,8 +352,8 @@
 }
 
 .vdiff-mode-tab.is-active {
-  background: var(--md-primary-fg-color);
-  color: var(--md-primary-bg-color);
+  background: var(--vdiff-primary);
+  color: var(--vdiff-primary-fg);
 }
 
 .vdiff-toolbar-right {
@@ -673,12 +685,31 @@ th.vdiff-table-cell-empty {
 .vdiff-rendered .tabbed-set > input:nth-child(8):checked ~ .tabbed-labels > :nth-child(8),
 .vdiff-rendered .tabbed-set > input:nth-child(9):checked ~ .tabbed-labels > :nth-child(9),
 .vdiff-rendered .tabbed-set > input:nth-child(10):checked ~ .tabbed-labels > :nth-child(10) {
-  color: var(--md-accent-fg-color, var(--md-primary-fg-color));
+  color: var(--vdiff-accent);
   border-bottom: 2px solid currentColor;
 }
 
+.vdiff-hunk-counter {
+  font-family: var(--vdiff-mono);
+  font-size: 0.71rem;
+  color: var(--vdiff-muted);
+  min-width: 2.8rem;
+  text-align: center;
+  user-select: none;
+}
+
+.vdiff-info-note {
+  margin-bottom: 0.9rem;
+  padding: 0.55rem 0.85rem;
+  border-radius: 0.35rem;
+  background: var(--vdiff-hunk-bg);
+  color: var(--vdiff-hunk-text);
+  border: 1px solid var(--vdiff-border);
+  font-size: 0.74rem;
+}
+
 .vdiff-code-diff {
-  font-family: var(--md-code-font-family);
+  font-family: var(--vdiff-mono);
   font-size: 0.74rem;
   line-height: 1.5;
   border: 1px solid var(--vdiff-border);
@@ -731,10 +762,11 @@ th.vdiff-table-cell-empty {
 .vdiff-source-table {
   width: 100%;
   border-collapse: collapse;
-  font-family: var(--md-code-font-family);
+  font-family: var(--vdiff-mono);
   font-size: 0.72rem;
   line-height: 1.55;
   margin: 0 !important;
+  background: var(--vdiff-bg);
 }
 
 .vdiff-source-table td {
@@ -839,14 +871,14 @@ tr.vdiff-hunk-sep td {
   border-radius: 999px;
   border: 1px solid var(--vdiff-border);
   background: var(--vdiff-surface);
-  color: var(--md-typeset-color) !important;
+  color: var(--vdiff-fg) !important;
   text-decoration: none !important;
   transition: border-color 0.15s, color 0.15s;
 }
 
 .vdiff-page-action:hover {
-  border-color: var(--md-primary-fg-color);
-  color: var(--md-primary-fg-color) !important;
+  border-color: var(--vdiff-primary);
+  color: var(--vdiff-primary) !important;
 }
 
 
@@ -883,7 +915,7 @@ tr.vdiff-hunk-sep td {
 .vdiff-diagram-title {
   font-size: 0.78rem;
   font-weight: 700;
-  color: var(--md-typeset-color);
+  color: var(--vdiff-fg);
 }
 
 .vdiff-diagram-chips {
@@ -904,7 +936,7 @@ tr.vdiff-hunk-sep td {
   border: none;
   border-right: 1px solid var(--vdiff-border);
   background: transparent;
-  color: var(--md-typeset-color);
+  color: var(--vdiff-fg);
   padding: 0.3rem 0.6rem;
   font-size: 0.7rem;
   font-weight: 600;
@@ -916,8 +948,8 @@ tr.vdiff-hunk-sep td {
 }
 
 .vdiff-diagram-tab.is-active {
-  background: var(--md-primary-fg-color);
-  color: var(--md-primary-bg-color);
+  background: var(--vdiff-primary);
+  color: var(--vdiff-primary-fg);
 }
 
 .vdiff-diagram-body {
@@ -1083,7 +1115,7 @@ tr.vdiff-hunk-sep td {
   top: 0;
   bottom: 0;
   width: 2px;
-  background: var(--md-primary-fg-color);
+  background: var(--vdiff-primary);
   box-shadow: 0 0 6px rgba(0, 0, 0, 0.35);
   pointer-events: none;
 }

@@ -18,6 +18,18 @@
       ? new Intl.Segmenter("ja", { granularity: "word" })
       : null;
 
+  const SCRIPT_REL_BASE = (() => {
+    try {
+      const s = document.currentScript;
+      const srcAttr = s && s.getAttribute("src");
+      if (srcAttr) {
+        const cleaned = srcAttr.split(/[?#]/)[0].replace(/\/?javascripts\/[^/]+$/, "");
+        return cleaned ? cleaned.replace(/\/$/, "") : ".";
+      }
+    } catch (_) {}
+    return "";
+  })();
+
   function getSiteBase() {
     try {
       const el = document.getElementById("__config");
@@ -28,7 +40,10 @@
         }
       }
     } catch (_) {}
-    return ".";
+    if (typeof window.base_url === "string" && window.base_url) {
+      return window.base_url.replace(/\/$/, "");
+    }
+    return SCRIPT_REL_BASE || ".";
   }
 
   function isDarkMode() {
@@ -246,6 +261,9 @@
   }
 
   function highlightInlineLinePair(oldLine, newLine) {
+    if (oldLine.trim() && newLine.trim() && textSimilarity(oldLine, newLine) < 0.25) {
+      return { oldHtml: escapeHtml(oldLine), newHtml: escapeHtml(newLine) };
+    }
     const ops = diffSequence(tokenizeInline(oldLine), tokenizeInline(newLine));
     let oldHtml = "";
     let newHtml = "";
@@ -370,10 +388,12 @@
       skippedCount = 0;
     }
 
-    for (let i = 0; i < rows.length; i++) {
+    let i = 0;
+    while (i < rows.length) {
       if (!mask[i]) {
         skipping = true;
         skippedCount++;
+        i++;
         continue;
       }
       flushSkip();
@@ -382,21 +402,31 @@
         out.push(
           `<tr><td class="vdiff-ln">${r.oldLn}</td><td class="vdiff-ln">${r.newLn}</td><td class="vdiff-sign"> </td><td class="vdiff-code">${r.newHtml || " "}</td></tr>`
         );
-      } else if (r.type === "del") {
-        out.push(
-          `<tr class="vdiff-src-del" data-vdiff-hunk="1"><td class="vdiff-ln">${r.oldLn}</td><td class="vdiff-ln"></td><td class="vdiff-sign">-</td><td class="vdiff-code">${r.oldHtml || " "}</td></tr>`
-        );
-      } else if (r.type === "ins") {
-        out.push(
-          `<tr class="vdiff-src-ins" data-vdiff-hunk="1"><td class="vdiff-ln"></td><td class="vdiff-ln">${r.newLn}</td><td class="vdiff-sign">+</td><td class="vdiff-code">${r.newHtml || " "}</td></tr>`
-        );
+        i++;
       } else {
-        out.push(
-          `<tr class="vdiff-src-del" data-vdiff-hunk="1"><td class="vdiff-ln">${r.oldLn}</td><td class="vdiff-ln"></td><td class="vdiff-sign">-</td><td class="vdiff-code">${r.oldHtml || " "}</td></tr>`
-        );
-        out.push(
-          `<tr class="vdiff-src-ins"><td class="vdiff-ln"></td><td class="vdiff-ln">${r.newLn}</td><td class="vdiff-sign">+</td><td class="vdiff-code">${r.newHtml || " "}</td></tr>`
-        );
+        const delRows = [];
+        const insRows = [];
+        while (i < rows.length && rows[i].type !== "equal") {
+          const cur = rows[i];
+          if (cur.oldLn !== null) {
+            delRows.push(`<td class="vdiff-ln">${cur.oldLn}</td><td class="vdiff-ln"></td><td class="vdiff-sign">-</td><td class="vdiff-code">${cur.oldHtml || " "}</td>`);
+          }
+          if (cur.newLn !== null) {
+            insRows.push(`<td class="vdiff-ln"></td><td class="vdiff-ln">${cur.newLn}</td><td class="vdiff-sign">+</td><td class="vdiff-code">${cur.newHtml || " "}</td>`);
+          }
+          i++;
+        }
+        let hunkMarked = false;
+        for (const cells of delRows) {
+          const hunkAttr = !hunkMarked ? ' data-vdiff-hunk="1"' : "";
+          hunkMarked = true;
+          out.push(`<tr class="vdiff-src-del"${hunkAttr}>${cells}</tr>`);
+        }
+        for (const cells of insRows) {
+          const hunkAttr = !hunkMarked ? ' data-vdiff-hunk="1"' : "";
+          hunkMarked = true;
+          out.push(`<tr class="vdiff-src-ins"${hunkAttr}>${cells}</tr>`);
+        }
       }
     }
     flushSkip();
@@ -424,15 +454,18 @@
       skippedCount = 0;
     }
 
+    let inHunk = false;
     for (let i = 0; i < rows.length; i++) {
       if (!mask[i]) {
         skipping = true;
         skippedCount++;
+        inHunk = false;
         continue;
       }
       flushSkip();
       const r = rows[i];
       if (r.type === "equal") {
+        inHunk = false;
         out.push(
           `<tr>` +
             `<td class="vdiff-ln">${r.oldLn}</td><td class="vdiff-sign"> </td><td class="vdiff-split-code">${r.oldHtml || " "}</td>` +
@@ -440,10 +473,12 @@
           `</tr>`
         );
       } else {
+        const hunkAttr = !inHunk ? ' data-vdiff-hunk="1"' : "";
+        inHunk = true;
         const leftClass = r.oldLn !== null ? "vdiff-cell-del" : "vdiff-cell-empty";
         const rightClass = r.newLn !== null ? "vdiff-cell-ins" : "vdiff-cell-empty";
         out.push(
-          `<tr data-vdiff-hunk="1">` +
+          `<tr${hunkAttr}>` +
             `<td class="vdiff-ln">${r.oldLn ?? ""}</td><td class="vdiff-sign ${leftClass}">${r.oldLn !== null ? "-" : ""}</td><td class="vdiff-split-code ${leftClass}">${r.oldLn !== null ? r.oldHtml || " " : ""}</td>` +
             `<td class="vdiff-ln vdiff-split-divider">${r.newLn ?? ""}</td><td class="vdiff-sign ${rightClass}">${r.newLn !== null ? "+" : ""}</td><td class="vdiff-split-code ${rightClass}">${r.newLn !== null ? r.newHtml || " " : ""}</td>` +
           `</tr>`
@@ -478,7 +513,11 @@
 
   const FLOW_NODE_RE =
     /(?:^|[\s|>])([A-Za-z_][A-Za-z0-9_-]*)\s*(\[\([^\]]*\)\]|\[\/[^\/]*\/\]|\(\[[^\]]*\]\)|\(\([^)]*\)\)|\[\[[^\]]*\]\]|\[[^\]]+\]|\{[^}]+\}|\([^)]+\))/g;
-  const FLOW_EDGE_OP_RE = /<-->|-->|-.->|==>|---|~~~|--o|--x/g;
+  const FLOW_EDGE_OP_RE = /<-->|<-+\.->|<==>|--[^-\n]*-->|--[^-\n]*---|-\.[^.\n]*\.->|-.->|==[^=\n]*==>|==>|~~~|--o|--x|o--o|x--x/g;
+
+  function escapeRegex(str) {
+    return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
 
   function parseFlowchart(src) {
     const lines = splitLines(src);
@@ -491,7 +530,7 @@
       if (
         !trimmed ||
         trimmed.startsWith("%%") ||
-        /^(flowchart|graph|subgraph|end|direction|classDef|class|style|linkStyle)\b/i.test(trimmed)
+        /^(flowchart|graph|subgraph|end|direction|classDef|class|style|linkStyle|click|accTitle|accDescr)\b/i.test(trimmed)
       ) {
         continue;
       }
@@ -614,7 +653,7 @@
     // Ensure isolated deleted nodes still appear
     const mergedText = mergedLines.join("\n");
     for (const dn of deletedNodes) {
-      const idCheck = new RegExp(`\\b${dn.id}\\b`);
+      const idCheck = new RegExp(`(?:^|[^A-Za-z0-9_-])${escapeRegex(dn.id)}(?:$|[^A-Za-z0-9_-])`, "m");
       if (!idCheck.test(mergedText)) {
         mergedLines.push(`    ${dn.id}${dn.rawShape}`);
       }
@@ -816,10 +855,14 @@
           if (window.mermaid && typeof window.mermaid.render === "function") {
             resolve(window.mermaid);
           } else {
+            mermaidLoadPromise = null;
             reject(new Error("Mermaid global not available"));
           }
         };
-        script.onerror = () => reject(new Error("Mermaid スクリプトの読み込みに失敗しました"));
+        script.onerror = () => {
+          mermaidLoadPromise = null;
+          reject(new Error("Mermaid スクリプトの読み込みに失敗しました"));
+        };
         document.head.appendChild(script);
       });
     }
@@ -829,9 +872,21 @@
   function renderMermaidIntoBox(box, forceRerender) {
     if (!box) return;
     if (!forceRerender && box.getAttribute("data-vdiff-mmd-rendered") === "1") return;
-    // Skip boxes inside hidden tabs; they will render lazily when the tab becomes visible
+    // Skip boxes inside hidden diagram panes, closed <details>, or inactive tabs; they render on open/switch
     const parentPane = box.closest(".vdiff-diagram-pane");
     if (parentPane && !parentPane.classList.contains("is-active")) return;
+    const parentDet = box.closest("details");
+    if (parentDet && !parentDet.open) return;
+    const parentTabBlock = box.closest(".tabbed-block");
+    if (parentTabBlock) {
+      const tabSet = parentTabBlock.closest(".tabbed-set");
+      if (tabSet) {
+        const blocks = Array.from(tabSet.querySelectorAll(":scope > .tabbed-content > .tabbed-block"));
+        const inputs = Array.from(tabSet.querySelectorAll(":scope > input[type='radio']"));
+        const bIdx = blocks.indexOf(parentTabBlock);
+        if (bIdx >= 0 && inputs[bIdx] && !inputs[bIdx].checked) return;
+      }
+    }
 
     const primarySrc = box.getAttribute("data-vdiff-mermaid") || "";
     const fallbackSrc = box.getAttribute("data-vdiff-mermaid-fallback") || primarySrc;
@@ -894,8 +949,8 @@
   }
 
   function buildMermaidDiffElement(oldEl, newEl, stats) {
-    const oldSrc = (oldEl.textContent || "").trim();
-    const newSrc = (newEl.textContent || "").trim();
+    const oldSrc = (oldEl.textContent || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
+    const newSrc = (newEl.textContent || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
     if (oldSrc === newSrc) {
       return newEl.cloneNode(true);
     }
@@ -962,6 +1017,15 @@
       }
     }
 
+    const oldLegendText =
+      diagramType === "other"
+        ? "旧バージョン（Before・変更前）"
+        : "旧バージョン（削除・変更前を赤で強調）";
+    const newLegendText =
+      diagramType === "other"
+        ? "新バージョン（After・変更後）"
+        : "新バージョン（追加・変更後を緑で強調）";
+
     const card = document.createElement("div");
     card.className = "vdiff-diagram-card";
     card.setAttribute("data-vdiff-hunk", "1");
@@ -983,8 +1047,8 @@
       <div class="vdiff-diagram-body">
         <div class="vdiff-diagram-pane is-active" data-dpane="split">
           <div class="vdiff-diagram-legend">
-            <span class="vdiff-legend-item"><span class="vdiff-swatch-del"></span>旧バージョン（削除・変更前を赤で強調）</span>
-            <span class="vdiff-legend-item"><span class="vdiff-swatch-ins"></span>新バージョン（追加・変更後を緑で強調）</span>
+            <span class="vdiff-legend-item"><span class="vdiff-swatch-del"></span>${oldLegendText}</span>
+            <span class="vdiff-legend-item"><span class="vdiff-swatch-ins"></span>${newLegendText}</span>
           </div>
           <div class="vdiff-diagram-split">
             <div class="vdiff-diagram-col vdiff-diagram-col--old">
@@ -1036,12 +1100,21 @@
   /* --------------------------------------------------------------------------
      Image / SVG Visual Diff Element (Side-by-Side / Slider / Difference Blend)
      -------------------------------------------------------------------------- */
+  function isEmojiImg(img) {
+    return Boolean(
+      img &&
+        (img.classList.contains("twemoji") ||
+          img.classList.contains("emojione") ||
+          img.classList.contains("gemoji"))
+    );
+  }
+
   function extractSingleImage(el) {
     if (!el || el.nodeType !== Node.ELEMENT_NODE) return null;
-    if (el.tagName === "IMG") return el;
+    if (el.tagName === "IMG") return isEmojiImg(el) ? null : el;
     if (el.tagName === "P" || el.tagName === "FIGURE") {
       const imgs = el.querySelectorAll("img");
-      if (imgs.length === 1 && !(el.textContent || "").trim()) {
+      if (imgs.length === 1 && !isEmojiImg(imgs[0]) && !(el.textContent || "").trim()) {
         return imgs[0];
       }
     }
@@ -1185,6 +1258,7 @@
   function getSignificantChildren(parent) {
     const out = [];
     for (const node of parent.childNodes) {
+      if (node.nodeType === Node.COMMENT_NODE) continue;
       if (node.nodeType === Node.TEXT_NODE && !node.textContent.trim()) {
         continue;
       }
@@ -1238,7 +1312,9 @@
     if (!el || el.nodeType !== Node.ELEMENT_NODE) return false;
     if (isMermaidEl(el)) return false;
     if (el.tagName === "PRE") return true;
-    if (el.tagName === "DIV" && el.classList.contains("highlight")) return true;
+    if (el.tagName === "DIV" && (el.classList.contains("highlight") || el.classList.contains("codehilite"))) {
+      return true;
+    }
     return false;
   }
 
@@ -1275,6 +1351,7 @@
       (el.classList.contains("admonition") ||
         el.classList.contains("tabbed-set") ||
         el.classList.contains("highlight") ||
+        el.classList.contains("codehilite") ||
         el.classList.contains("grid") ||
         el.classList.contains("footnote"))
     ) {
@@ -1357,6 +1434,16 @@
     return getTableRowCells(firstTr).some((c) => c.tagName === "TH");
   }
 
+  function joinCellsText(el) {
+    if (!el) return "";
+    const cells = el.querySelectorAll("th, td");
+    if (cells.length === 0) return el.textContent || "";
+    return Array.from(cells)
+      .map((c) => (c.textContent || "").trim())
+      .filter(Boolean)
+      .join(" ");
+  }
+
   function canPairTables(oldTable, newTable) {
     const oldHdr = getTableHeaderRow(oldTable);
     const newHdr = getTableHeaderRow(newTable);
@@ -1369,10 +1456,10 @@
         if (newKeys.has(k)) return true;
       }
     }
-    const overallSim = textSimilarity(oldTable.textContent, newTable.textContent);
+    const overallSim = textSimilarity(joinCellsText(oldTable), joinCellsText(newTable));
     if (overallSim >= 0.15) return true;
     if (oldHdrCells.length > 0 && oldHdrCells.length === newHdrCells.length) {
-      const hdrSim = textSimilarity(oldHdr.textContent, newHdr.textContent);
+      const hdrSim = textSimilarity(joinCellsText(oldHdr), joinCellsText(newHdr));
       if (hdrSim >= 0.25 || overallSim >= 0.08) return true;
     }
     return false;
@@ -1410,7 +1497,15 @@
       oldNode.tagName === "TBODY" ||
       oldNode.tagName === "TFOOT" ||
       oldNode.tagName === "UL" ||
-      oldNode.tagName === "OL"
+      oldNode.tagName === "OL" ||
+      oldNode.tagName === "SUMMARY"
+    ) {
+      return true;
+    }
+    if (
+      oldNode.tagName === "P" &&
+      oldNode.classList.contains("admonition-title") &&
+      newNode.classList.contains("admonition-title")
     ) {
       return true;
     }
@@ -1431,13 +1526,14 @@
   function extractInlineAtoms(root) {
     const atoms = [];
 
-    function walk(node, ancestors) {
+    function walk(node, ancestors, linkHref) {
       if (node.nodeType === Node.TEXT_NODE) {
         const tokens = tokenizeInline(node.textContent || "");
         for (const t of tokens) {
           atoms.push({
             kind: "text",
             key: t,
+            linkHref,
             text: t,
             ancestors: ancestors.slice(),
           });
@@ -1453,6 +1549,7 @@
         atoms.push({
           kind: "void",
           key: `<TASKBOX:${checkedKey}>`,
+          linkHref,
           node: node.cloneNode(true),
           ancestors: ancestors.slice(),
         });
@@ -1461,13 +1558,16 @@
 
       if (tag === "BR" || tag === "IMG" || tag === "SVG" || tag === "INPUT") {
         const checkedKey = tag === "INPUT" ? (node.checked ? ":checked" : ":unchecked") : "";
-        const imgKey =
-          tag === "IMG"
-            ? `${node.getAttribute("data-vdiff-asset") || node.getAttribute("src") || ""}:${node.getAttribute("alt") || ""}`
-            : node.getAttribute("alt") || "";
+        let voidKey = node.getAttribute("alt") || "";
+        if (tag === "IMG") {
+          voidKey = `${node.getAttribute("data-vdiff-asset") || node.getAttribute("src") || ""}:${node.getAttribute("alt") || ""}`;
+        } else if (tag === "SVG") {
+          voidKey = node.outerHTML;
+        }
         atoms.push({
           kind: "void",
-          key: `<${tag}${checkedKey}:${imgKey}>`,
+          key: `<${tag}${checkedKey}:${voidKey}>`,
+          linkHref,
           node: node.cloneNode(true),
           ancestors: ancestors.slice(),
         });
@@ -1477,7 +1577,8 @@
       if (tag === "SPAN" && node.classList.contains("twemoji")) {
         atoms.push({
           kind: "void",
-          key: "<ICON:" + (node.textContent || node.innerHTML) + ">",
+          key: "<ICON:" + (canonicalHtml(node.innerHTML) || node.textContent || "") + ">",
+          linkHref,
           node: node.cloneNode(true),
           ancestors: ancestors.slice(),
         });
@@ -1488,20 +1589,22 @@
         atoms.push({
           kind: "void",
           key: `<EMPTY:${tag}:${node.className}>`,
+          linkHref,
           node: node.cloneNode(true),
           ancestors: ancestors.slice(),
         });
         return;
       }
 
+      const nextHref = tag === "A" ? node.getAttribute("href") || "" : linkHref;
       const nextAnc = ancestors.concat([node.cloneNode(false)]);
       for (const child of node.childNodes) {
-        walk(child, nextAnc);
+        walk(child, nextAnc, nextHref);
       }
     }
 
     for (const child of root.childNodes) {
-      walk(child, []);
+      walk(child, [], "");
     }
     return atoms;
   }
@@ -1605,7 +1708,12 @@
     const outEl = newEl.cloneNode(false);
     const oldAtoms = extractInlineAtoms(oldEl);
     const newAtoms = extractInlineAtoms(newEl);
-    const ops = diffSequence(oldAtoms, newAtoms, (x, y) => x.key === y.key);
+    const ops = diffSequence(
+      oldAtoms,
+      newAtoms,
+      (x, y) => x.key === y.key && (x.linkHref || "") === (y.linkHref || ""),
+      (it) => `${it.linkHref || ""}\0${it.key}`
+    );
 
     let i = 0;
     while (i < ops.length) {
@@ -1842,7 +1950,7 @@
       if (newCells[p.newIdx]) newParts.push(newCells[p.newIdx].textContent || "");
     }
     if (oldParts.length === 0 && newParts.length === 0) {
-      return textSimilarity(oldTr.textContent, newTr.textContent);
+      return textSimilarity(joinCellsText(oldTr), joinCellsText(newTr));
     }
     return textSimilarity(oldParts.join(" "), newParts.join(" "));
   }
@@ -2015,7 +2123,43 @@
         return frag;
       }
       const shell = newTable.cloneNode(false);
-      shell.appendChild(diffChildNodes(oldTable, newTable, stats));
+      let rowOffset = 0;
+      const diffSpanSection = (oldSec, newSec) => {
+        if (!newSec) return;
+        const outSec = newSec.cloneNode(false);
+        const oRows = oldSec ? Array.from(oldSec.children).filter((el) => el.tagName === "TR") : [];
+        const nRows = Array.from(newSec.children).filter((el) => el.tagName === "TR");
+        for (let rIdx = 0; rIdx < nRows.length; rIdx++) {
+          const oTr = oRows[rIdx];
+          const nTr = nRows[rIdx];
+          if (oTr) {
+            outSec.appendChild(diffTableRowFallback(oTr, nTr, stats));
+          } else {
+            outSec.appendChild(nTr.cloneNode(true));
+          }
+          rowOffset++;
+        }
+        shell.appendChild(outSec);
+      };
+      const oldCaption = oldTable.querySelector(":scope > caption");
+      const newCaption = newTable.querySelector(":scope > caption");
+      if (newCaption) {
+        shell.appendChild(
+          oldCaption && canonicalHtml(oldCaption.outerHTML) !== canonicalHtml(newCaption.outerHTML)
+            ? diffInlineElements(oldCaption, newCaption, stats)
+            : newCaption.cloneNode(true)
+        );
+      }
+      const newColgroup = newTable.querySelector(":scope > colgroup");
+      if (newColgroup) shell.appendChild(newColgroup.cloneNode(true));
+      diffSpanSection(oldTable.querySelector(":scope > thead"), newTable.querySelector(":scope > thead"));
+      const oBodies = Array.from(oldTable.querySelectorAll(":scope > tbody"));
+      const nBodies = Array.from(newTable.querySelectorAll(":scope > tbody"));
+      nBodies.forEach((nb, bIdx) => diffSpanSection(oBodies[bIdx] || null, nb));
+      diffSpanSection(oldTable.querySelector(":scope > tfoot"), newTable.querySelector(":scope > tfoot"));
+      if (rowOffset === 0) {
+        shell.appendChild(diffChildNodes(oldTable, newTable, stats));
+      }
       return shell;
     }
 
@@ -2059,6 +2203,12 @@
       outTable.appendChild(markWholeNode(oldCaption, "del", stats));
     } else if (newCaption) {
       outTable.appendChild(markWholeNode(newCaption, "ins", stats));
+    }
+
+    const hasColAddDel = colPlan.some((p) => p.oldIdx === -1 || p.newIdx === -1);
+    const newColgroup = newTable.querySelector(":scope > colgroup");
+    if (!hasColAddDel && newColgroup) {
+      outTable.appendChild(newColgroup.cloneNode(true));
     }
 
     const oldThead = oldTable.querySelector(":scope > thead");
@@ -2420,11 +2570,14 @@
       scroll.appendChild(inner);
     });
 
-    // 3. Auto-open collapsible <details> blocks that contain diffs so changes are visible and jumpable
+    // 3. Auto-open collapsible <details> blocks that contain diffs; lazy-render Mermaid when user opens unchanged ones
     root.querySelectorAll("details").forEach((det) => {
       if (det.querySelector("[data-vdiff-hunk='1']")) {
         det.setAttribute("open", "");
       }
+      det.addEventListener("toggle", () => {
+        if (det.open) renderVisibleMermaid(det, false);
+      });
     });
 
     // 4. Re-index radio IDs/names on intact .tabbed-set blocks so tab switching works without ID collisions
@@ -2443,6 +2596,9 @@
         inp.setAttribute("name", groupName);
         if (inp.hasAttribute("checked")) hasChecked = true;
         if (labels[i]) labels[i].setAttribute("for", newId);
+        inp.addEventListener("change", () => {
+          if (inp.checked) renderVisibleMermaid(tabSet, false);
+        });
       });
       if (!hasChecked && inputs[0]) {
         inputs[0].setAttribute("checked", "checked");
@@ -2486,8 +2642,9 @@
   function versionLabel(v) {
     const tagStr = v.tags && v.tags.length ? `[${v.tags.join(", ")}] ` : "";
     const dateStr = formatDate(v.date);
-    const subj = v.subject.length > 38 ? v.subject.slice(0, 38) + "…" : v.subject;
-    return `${tagStr}${v.short_sha} (${dateStr}) - ${subj}`;
+    const rawSubj = v.subject || "";
+    const subj = rawSubj.length > 38 ? rawSubj.slice(0, 38) + "…" : rawSubj;
+    return `${tagStr}${v.short_sha || ""} (${dateStr}) - ${subj}`;
   }
 
   function resolveVersionRef(versions, ref) {
@@ -2680,10 +2837,12 @@
 
     function render() {
       const visibleVersions = getFilteredVersions();
-      if (!visibleVersions.some((v) => v.sha === state.targetSha)) {
+      const targetWasFilteredOut = !visibleVersions.some((v) => v.sha === state.targetSha);
+      const baseWasFilteredOut = !visibleVersions.some((v) => v.sha === state.baseSha);
+      if (targetWasFilteredOut) {
         state.targetSha = visibleVersions[0].sha;
       }
-      if (!visibleVersions.some((v) => v.sha === state.baseSha)) {
+      if (baseWasFilteredOut || (targetWasFilteredOut && state.baseSha === state.targetSha && visibleVersions.length >= 2)) {
         const alt = visibleVersions.find((v) => v.sha !== state.targetSha) || visibleVersions[0];
         state.baseSha = alt.sha;
       }
@@ -2755,6 +2914,13 @@
         const res = diffRenderedHtml(oldBlob.html, newBlob.html);
         diffNode = res.element;
         visualStats = res.stats;
+        if (activeFile.status === "modified" && visualStats.ins === 0 && visualStats.del === 0) {
+          const note = document.createElement("div");
+          note.className = "vdiff-info-note";
+          note.textContent =
+            "※ 見た目・本文テキストに差分はありません（フロントマター、Markdown の空行・整形、HTML コメント等の変更のみ）。詳細は「ソース差分」タブで確認できます。";
+          diffNode.insertBefore(note, diffNode.firstChild);
+        }
       } else if (state.mode === "unified") {
         diffHtml = renderUnifiedDiff(oldBlob.markdown, newBlob.markdown, state.contextOnly);
         visualStats = computeLineStats(oldBlob.markdown, newBlob.markdown);
@@ -2827,6 +2993,7 @@
                     : ""
                 }
                 <button type="button" id="vdiff-prev-hunk" class="vdiff-btn">↑ 前の差分</button>
+                <span id="vdiff-hunk-counter" class="vdiff-hunk-counter">0 / 0</span>
                 <button type="button" id="vdiff-next-hunk" class="vdiff-btn">↓ 次の差分</button>
               </div>
             </div>
@@ -2847,6 +3014,10 @@
       const hunks = Array.from(viewerEl.querySelectorAll("[data-vdiff-hunk='1']")).filter(
         (el) => !el.closest(".vdiff-diagram-pane")
       );
+      const hunkCounterEl = container.querySelector("#vdiff-hunk-counter");
+      if (hunkCounterEl) {
+        hunkCounterEl.textContent = `0 / ${hunks.length}`;
+      }
 
       function jumpHunk(delta) {
         if (hunks.length === 0) return;
@@ -2854,6 +3025,9 @@
         state.hunkIndex = (state.hunkIndex + delta + hunks.length) % hunks.length;
         const target = hunks[state.hunkIndex];
         target.classList.add("vdiff-hunk-active");
+        if (hunkCounterEl) {
+          hunkCounterEl.textContent = `${state.hunkIndex + 1} / ${hunks.length}`;
+        }
         target.scrollIntoView({ behavior: "smooth", block: "center" });
       }
 
@@ -2957,7 +3131,10 @@
   }
 
   function injectPageCompareButton(data) {
-    const article = document.querySelector("article.md-content__inner");
+    const article =
+      document.querySelector("article.md-content__inner") ||
+      document.querySelector("[role='main'] .rst-content > div") ||
+      document.querySelector("[role='main']");
     if (!article || article.querySelector(".vdiff-page-action-bar")) return;
     if (!data || !data.versions || data.versions.length < 2) return;
 

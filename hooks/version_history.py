@@ -27,10 +27,16 @@ log = logging.getLogger("mkdocs.hooks.version_history")
 
 HEADING_RE = re.compile(r"^\s*#\s+(.+?)\s*$", re.MULTILINE)
 LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
-IMG_SRC_RE = re.compile(r'(<img\b[^>]*?\bsrc=")([^"]+)(")', re.IGNORECASE)
+IMG_SRC_RE = re.compile(r"""(<img\b[^>]*?\bsrc=(["']))([^"']+)(\2)""", re.IGNORECASE)
 FRONTMATTER_RE = re.compile(r"\A---[ \t]*\r?\n.*?\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|\Z)", re.DOTALL)
 IMAGE_EXTS = {".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp"}
 MAX_ASSET_BYTES = 1024 * 1024  # 1 MiB per image asset
+
+
+def _tag_sort_key(tag: str) -> list[tuple[int, int | str]]:
+    """Sort key ordering semantic versions naturally (e.g. v1.10.0 > v1.2.0)."""
+    parts = re.split(r"(\d+)", tag)
+    return [(0, int(p)) if p.isdigit() else (1, p) for p in parts if p]
 
 
 def _norm_rel_path(path: str) -> str:
@@ -158,7 +164,7 @@ def _get_tags_by_commit(repo_root: Path) -> dict[str, list[str]]:
         commit_tags.setdefault(sha, []).append(tag_name)
 
     for tags in commit_tags.values():
-        tags.sort(reverse=True)
+        tags.sort(key=_tag_sort_key, reverse=True)
     return commit_tags
 
 
@@ -254,7 +260,20 @@ def _get_commits(
         merged.extend(extra_tagged[j:])
         commits = merged
 
-    return commits[:max_commits]
+    # Never drop tagged releases if untagged commits already fill max_commits
+    if len(commits) > max_commits:
+        tagged_count = sum(1 for c in commits if c["tags"])
+        untagged_budget = max(0, max_commits - tagged_count)
+        kept: list[dict[str, Any]] = []
+        untagged_seen = 0
+        for c in commits:
+            if c["tags"]:
+                kept.append(c)
+            elif untagged_seen < untagged_budget:
+                kept.append(c)
+                untagged_seen += 1
+        return kept
+    return commits
 
 
 def _list_commit_docs_entries(
@@ -379,9 +398,11 @@ def _build_markdown_renderer(config: dict[str, Any]) -> markdown.Markdown:
         else:
             ext_configs[key] = val
 
-    toc_cfg = dict(ext_configs.get("toc") or {})
-    toc_cfg["permalink"] = False
-    ext_configs["toc"] = toc_cfg
+    for toc_key in ("toc", "markdown.extensions.toc"):
+        if toc_key in ext_configs or toc_key == "toc":
+            toc_cfg = dict(ext_configs.get(toc_key) or {})
+            toc_cfg["permalink"] = False
+            ext_configs[toc_key] = toc_cfg
 
     if "pymdownx.highlight" in ext_configs and isinstance(ext_configs["pymdownx.highlight"], dict):
         ext_configs["pymdownx.highlight"]["anchor_linenums"] = False
@@ -426,22 +447,19 @@ def _rewrite_html_images(
     """Rewrite local <img src> references to versioned asset blob names and return referenced asset IDs."""
     page_dir = posixpath.dirname(page_rel_path)
     referenced: list[str] = []
+    lower_assets = {k.lower(): v for k, v in commit_assets.items()}
+
+    def _lookup_asset(rel_src: str) -> str | None:
+        resolved = posixpath.normpath(posixpath.join(page_dir, rel_src)) if page_dir else posixpath.normpath(rel_src)
+        norm = _norm_rel_path(resolved)
+        return commit_assets.get(norm) or lower_assets.get(norm.lower())
 
     def _replace(match: re.Match[str]) -> str:
-        prefix, src, suffix = match.group(1), match.group(2), match.group(3)
+        prefix, src, suffix = match.group(1), match.group(3), match.group(4)
         if src.startswith(("http://", "https://", "data:", "//", "/")):
             return match.group(0)
         clean_src = src.split("#", 1)[0].split("?", 1)[0]
-        resolved = posixpath.normpath(posixpath.join(page_dir, clean_src)) if page_dir else posixpath.normpath(clean_src)
-        asset_file = commit_assets.get(_norm_rel_path(resolved))
-        if not asset_file:
-            decoded_src = unquote(clean_src)
-            resolved_dec = (
-                posixpath.normpath(posixpath.join(page_dir, decoded_src))
-                if page_dir
-                else posixpath.normpath(decoded_src)
-            )
-            asset_file = commit_assets.get(_norm_rel_path(resolved_dec))
+        asset_file = _lookup_asset(clean_src) or _lookup_asset(unquote(clean_src))
         if not asset_file:
             return match.group(0)
         referenced.append(asset_file)
@@ -461,6 +479,7 @@ def _collect_working_tree(
     exclude_pages: set[str],
     repo_root: Path | None = None,
     head_paths: set[str] | None = None,
+    docs_rel: str | None = None,
 ) -> tuple[dict[str, str], dict[str, str], dict[str, tuple[str, bytes]]]:
     """Read current docs/*.md and image files from working tree (skipping gitignored files)."""
     md_files: dict[str, str] = {}
@@ -471,6 +490,12 @@ def _collect_working_tree(
     if head_paths:
         for hp in head_paths:
             head_lower_map.setdefault(hp.lower(), []).append(hp)
+
+    docs_prefix = (
+        _norm_rel_path(docs_rel).rstrip("/")
+        if docs_rel and docs_rel not in ("", ".")
+        else None
+    )
 
     candidates: list[tuple[Path, str, str | None]] = []
     repo_rel_list: list[str] = []
@@ -493,11 +518,15 @@ def _collect_working_tree(
             continue
         repo_rel: str | None = None
         if repo_root is not None:
-            try:
-                repo_rel = _norm_rel_path(f.relative_to(repo_root).as_posix())
+            if docs_prefix:
+                repo_rel = f"{docs_prefix}/{rel_path}"
                 repo_rel_list.append(repo_rel)
-            except ValueError:
-                repo_rel = None
+            else:
+                try:
+                    repo_rel = _norm_rel_path(f.relative_to(repo_root).as_posix())
+                    repo_rel_list.append(repo_rel)
+                except ValueError:
+                    repo_rel = None
         candidates.append((f, rel_path, repo_rel))
 
     ignored_paths = _filter_gitignored(repo_root, repo_rel_list) if repo_root is not None else set()
@@ -663,6 +692,7 @@ def on_post_build(config: dict[str, Any], **kwargs: Any) -> None:
             exclude_pages,
             repo_root=repo_root,
             head_paths=head_known_paths or None,
+            docs_rel=docs_rel,
         )
 
         head_files = head_ver["files"] if head_ver else {}

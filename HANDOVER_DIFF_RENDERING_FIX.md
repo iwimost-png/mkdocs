@@ -53,15 +53,29 @@
 
 ---
 
+### 2-3. 追加監査・品質・互換性改善（#25〜#38）
+
+| # | 対象 | 発生条件／課題 | 根本原因 | 修正・改善内容 |
+|---|---|---|---|---|
+| 25 | **古いタグ付きリリースが `max_commits` で欠落** | コミット数が `max_commits`（既定 50）を超えたリポジトリ | `_get_commits()` が `extra_tagged` をマージした最後に `commits[:max_commits]` で単純スライスしていたため、古いタグ付きコミットが切り捨てられていた。またタグ名も辞書順（`v1.2.0 > v1.10.0`）だった。 | タグ付きコミットを保護して非タグコミット側で上限調整するよう変更。`_tag_sort_key()` でセマンティックバージョン自然順ソートを導入。 |
+| 26 | **隣接表セル文字の癒着による表・行ペアリング失敗** | `<th>項目</th><th>説明</th>` 等、セル間に改行・空白がない表／`rowspan` 同一レイアウト表 | `canPairTables()` / `sharedRowSimilarity()` が `el.textContent` を直接渡していたため、隣接セル文字列が結合され（例: `"項目説明"`）、別テーブル誤判定・削除＋追加分離が起きていた。また `sameSpanLayout` の `rowspan` 表でテキスト類似度低下時に行数が倍増するリスクがあった。 | `joinCellsText()` で全セル間を半角空白で連結してトークン化。`sameSpanLayout` 時は `diffTableRowFallback()` で直接行ペアリング（＋`colgroup` 保持）するよう変更。 |
+| 27 | **HTML コメントの本文露出 & `<details>`/`admonition` タイトル複製** | ① `<!-- comment -->` 変更 ② `???` `<summary>` や `!!!` `.admonition-title` のタイトル変更＋本文変更 | ① `getSignificantChildren()` が `COMMENT_NODE` を通していたためコメント文が `<ins>`/`<del>` として画面に露出していた。 ② タイトル類似度 `< 0.25` のとき `SUMMARY` や `.admonition-title` がペアリングされず 2 個に増殖していた。 | `getSignificantChildren()` で `COMMENT_NODE` を除外。`canPairElements()` で `SUMMARY` と `.admonition-title` は常にペアリングしてインライン差分化するよう修正。 |
+| 28 | **リンク URL（`href`）・単独 `<svg>`・絵文字 `<img>` の差分精度** | ① `[詳細](v1.md)` → `[詳細](v2.md)`（表示文字同一・URL 変更） ② `.twemoji` 外の単独 `<svg>` 差し替え ③ `<img class="twemoji">` 単独行の変更 | ① `diffInlineElements()` がテキストキーのみ比較し `href` 変更で 0 箇所になっていた。 ② `<svg>` キーが `alt` 依存（空文字）だった。 ③ `extractSingleImage()` が絵文字画像も大きな「画像差分カード」にしていた。 | `extractInlineAtoms()` に `linkHref` と `<svg>` の `outerHTML` キー（および `.twemoji` の `canonicalHtml` キー）を導入。`isEmojiImg()` で絵文字画像は単一画像カード化から除外。 |
+| 29 | **「タグ付きのみ」切替時の同一バージョン化防止** | `[作業中]` を選択した状態で「タグ付きバージョンのみ表示」にチェックを入れた場合 | `targetSha` のみ先頭タグ（例: `v2.0`）へ差し替えられ、`baseSha`（元から `v2.0`）と一致して `v2.0 vs v2.0` の空差分になっていた。 | `targetWasFilteredOut` により `baseSha === targetSha` となった場合は、別バージョンを自動選択するよう修正。 |
+| 30 | **フロントマター／コメント／空行のみ変更時の案内 & 非表示タブ内ハンク統合** | 見た目に差が出ない変更のレンダリング差分画面／ソース差分でのジャンプ操作 | ① `modified` なのに `+0/-0箇所` でユーザーが戸惑うケースがあった。 ② ソース差分・Mermaid で連続変更行でも毎行 `data-vdiff-hunk` や `- + - +` 交互表示になっていた。 | `.vdiff-info-note` バナーで詳細がソース差分タブにある旨を案内。`renderUnifiedDiff()` で `-` と `+` をブロック単位に整理（類似度 `< 0.25` 行ペアは単語confetti抑止）、連続ハンク先頭のみジャンプ対象化し現在位置カウンター `1 / N` を追加。 |
+| 31 | **非 Material テーマ・`codehilite`・隠し Mermaid・画像クォート互換** | ① `mkdocs` / `readthedocs` テーマ ② `codehilite` 拡張 ③ 閉じた `<details>` / 非表示タブ内 Mermaid ④ `<img src='...'>` | ① `__config` や `--md-*` CSS 変数が無い環境でベース URL やボタン色・文字色が崩れていた。 ② `.codehilite` や `<details>` トグル再描画、Mermaid 読込エラー後の再試行に未対応だった。 | `getSiteBase()` の `window.base_url` / スクリプトパスフォールバック、CSS カスタムプロパティフォールバック、`.codehilite` 支援、`<details>`/`tabbed-set` 展開時遅延描画、`mermaidLoadPromise` エラーリセット、`FLOW_EDGE_OP_RE` 拡充、シングルクォート・大文字小文字画像パス解決を追加。 |
+
+---
+
 ## 3. 変更したファイル一覧（本リポジトリ）
 
 | ファイル | 変更種別 | 主な変更内容 |
 |---|---|---|
-| `hooks/version_history.py` | 修正 | BOM／フロントマター除去、拡張初期化耐障害化、`_find_repo_root` `.resolve()`、`_get_commits` の `git log` 順序保持＋UTC `%ct` マージ＋`HEAD` 補完、実 `HEAD` 比較による `WORKING_TREE` 誤検出防止、`.svg` CRLF 正規化、`git ls-tree -r -l` による画像サイズ条件統一、`.gitignore` 除外、NFC＆`samefile` 大文字小文字正規化、日本語画像 `unquote`、`docs_rel`/`use_directory_urls` 出力 |
-| `docs/javascripts/version-diff.js` | 修正 | テーブル専用差分（ヘッダー有無判定含む）・タブ専用差分・ラッパー方式 `markWholeNode`・全タグ `hasBlockChildren`・`.task-list-control` 保護・`<pre>`↔`div.highlight` ペアリング・`diffTextNodes`・`enhanceRenderedDiffDom`・`canonicalHtml`（`__span`/`__codelineno`/`__tabbed`/`data-tabs`/重複見出し ID）・ゼロ差分高速パス・`fallbackDiff` `keyFn`・SVG 全文キー・`computeChangedFiles` 正規化・ソース統計修正・`tagsOnly`/URL クエリ/自動選択改善・図タブ内非表示ハンク除外・日本語 URL/`use_directory_urls: false`・`MutationObserver` 解除 |
-| `docs/stylesheets/version-diff.css` | 修正 | `:where(...)` テーブルフォールバック CSS、`.vdiff-table-scroll` / `.vdiff-table-block` / `.vdiff-wrap-block`、行 `:first-child` 枠線統一、列セル差分（`.vdiff-table-cell-ins` / `del` / `empty`）、タスクリスト補正、`.vdiff-tabbed-diff` およびタブ下線スタイル |
-| `PROMPT_ADD_VERSION_DIFF.md` | 更新 | 新規リポジトリ導入時の要件へ今回のレンダリング崩れ対策および誤「追加」判定・エッジケース対策をすべて反映 |
-| `HANDOVER_DIFF_RENDERING_FIX.md` | 更新 | 本引き継ぎレポート（表レンダリング修正＋誤「追加」・監査修正の統合版） |
+| `hooks/version_history.py` | 修正 | BOM／フロントマター除去、拡張初期化耐障害化、`_find_repo_root` `.resolve()`、`_get_commits` の `git log` 順序保持＋UTC `%ct` マージ＋`HEAD` 補完＋全タグ保持＋自然順タグソート、実 `HEAD` 比較による `WORKING_TREE` 誤検出防止、`.svg` CRLF 正規化、`git ls-tree -r -l` 画像サイズ一致、`.gitignore` 除外（`docs_rel` 基準対応）、NFC＆`samefile` 大文字小文字正規化、日本語／単一クォート／大文字小文字画像解決、`docs_rel`/`use_directory_urls` 出力 |
+| `docs/javascripts/version-diff.js` | 修正 | テーブル（列増減・ヘッダー無・`rowspan` 同一レイアウト・`colgroup`・セル空白連結）・タブ・ラッパー方式 `markWholeNode`・`div.codehilite`・`SUMMARY`/`.admonition-title`・`.task-list-control`・`COMMENT_NODE` 除外・`canonicalHtml`・ゼロ差分高速パス・`fallbackDiff` `keyFn`・SVG/絵文字/`href` 検出・Unified ブロック整形＋ハンクカウンター・`tagsOnly` 同一防止・案内バナー・遅延 Mermaid＋読込リトライ・非 Material テーマフォールバック・`MutationObserver` 解除 |
+| `docs/stylesheets/version-diff.css` | 修正 | `:where(...)` テーブルフォールバック、全テーマ対応 CSS 変数フォールバック（`--vdiff-fg` / `--vdiff-primary` / `--vdiff-mono` 等）、`.vdiff-table-scroll` / `.vdiff-table-block` / `.vdiff-wrap-block`、行／列差分、タスクリスト補正、`.vdiff-tabbed-diff`、`.vdiff-hunk-counter`、`.vdiff-info-note` |
+| `PROMPT_ADD_VERSION_DIFF.md` | 更新 | 新規リポジトリ導入用プロンプトへレンダリング崩れ・誤「追加」判定・互換性対策をすべて反映 |
+| `HANDOVER_DIFF_RENDERING_FIX.md` | 更新 | 本引き継ぎレポート |
 
 > **互換性メモ**: `site/assets/version-history.json` に `docs_rel` と `use_directory_urls` フィールドを任意追加していますが、**100% 後方互換**です（未出力の旧 JSON でも JS 側が既定値へフォールバックします）。既存リポジトリの `mkdocs.yml` や既存ドキュメント `.md` ファイルの変更は不要です。
 
@@ -91,16 +105,16 @@
 対象リポジトリ側で UI 文言や配色・機能等を独自変更している場合は、以下の単位でピンポイント移植してください。
 
 1. **`hooks/version_history.py`**
-   - ヘルパー追加：`_norm_rel_path` / `_norm_text_lf` / `_norm_svg_bytes` / `_get_head_sha` / `_filter_gitignored` / `_resolve_git_docs_rel` / `_strip_frontmatter`
-   - `_find_repo_root` の `.resolve()`、`_get_commits` の `git log` 順序保持＋`%ct` マージ＋`HEAD` 補完、`_list_commit_docs_entries` の `git ls-tree -r -l` サイズ制限一致
-   - `_extract_title` / `_render_md` のフロントマター除去、`_build_markdown_renderer` の `tables`/`fenced_code` 保証と個別拡張フォールバック、`_rewrite_html_images` の `unquote` + NFC
-   - `_collect_working_tree` の `.gitignore` 除外・`samefile` 大文字小文字正規化・`0 < size <= MAX_ASSET_BYTES`、および `on_post_build` の実 `HEAD` 比較＋`.svg` CRLF 正規化＋`docs_rel`/`use_directory_urls` 出力
+   - ヘルパー追加：`_tag_sort_key` / `_norm_rel_path` / `_norm_text_lf` / `_norm_svg_bytes` / `_get_head_sha` / `_filter_gitignored` / `_resolve_git_docs_rel` / `_strip_frontmatter`、`IMG_SRC_RE` のシングルクォート対応
+   - `_find_repo_root` の `.resolve()`、`_get_tags_by_commit` の自然順ソート、`_get_commits` の `git log` 順序保持＋`%ct` マージ＋`HEAD` 補完＋全タグ保持、`_list_commit_docs_entries` の `git ls-tree -r -l` サイズ制限一致
+   - `_extract_title` / `_render_md` のフロントマター除去、`_build_markdown_renderer` の `tables`/`fenced_code` 保証・`markdown.extensions.toc` 対処・個別拡張フォールバック、`_rewrite_html_images` の `unquote` + NFC + 大文字小文字フォールバック
+   - `_collect_working_tree` の `.gitignore` 除外（`docs_rel` 指定）・`samefile` 大文字小文字正規化・`0 < size <= MAX_ASSET_BYTES`、および `on_post_build` の実 `HEAD` 比較＋`.svg` CRLF 正規化＋`docs_rel`/`use_directory_urls` 出力
 2. **`docs/javascripts/version-diff.js`**
-   - `diffSequence` / `computeMiddleDiff` / `fallbackDiff` への `keyFn` 追加、`splitLines` の BOM/CR 正規化
-   - `Rendered HTML Visual Diff Engine` セクション全体（`canonicalHtml` 〜 `diffRenderedHtml`）および `buildMermaidDiffElement` ゼロ差分ガードを差し替え
-   - `UI Rendering & State Management` の `normalizeMarkdownForCompare`・`computeChangedFiles`・`buildRepoLinks`・`getFilteredVersions`・URL クエリ初期選択・ソース統計・可視ハンク抽出・`activeThemeObserver` 解除・`injectPageCompareButton` を反映
+   - `getSiteBase`（`window.base_url` / スクリプトパス対応）、`diffSequence` / `computeMiddleDiff` / `fallbackDiff`（`keyFn` 対応）、`splitLines`（BOM/CR）、`highlightInlineLinePair` / `renderUnifiedDiff` / `renderSideBySideDiff`
+   - `Rendered HTML Visual Diff Engine` + `Mermaid` エンジン全体（`FLOW_EDGE_OP_RE`・`ensureMermaidLoaded` リトライ・遅延描画・`canonicalHtml`・`joinCellsText`・`COMMENT_NODE` 除外・`SUMMARY`/`.admonition-title`/`.twemoji`/`linkHref`・`sameSpanLayout` テーブル・`enhanceRenderedDiffDom`）
+   - `UI Rendering & State Management`（`tagsOnly` 自己比較防止・`.vdiff-info-note`・`#vdiff-hunk-counter`・可視ハンク抽出・URL クエリ保持・`activeThemeObserver` 解除・`injectPageCompareButton`）
 3. **`docs/stylesheets/version-diff.css`**
-   - 既存の `tr.vdiff-row-ins` / `tr.vdiff-row-del` ブロックを置換し、`:where(...)` フォールバック・`.vdiff-table-scroll` / `.vdiff-table-block` / `.vdiff-wrap-block`・タスクリスト補正・列セル差分・`.vdiff-tabbed-diff` / タブ下線ブロックを追加
+   - テーマ非依存 CSS 変数フォールバック（`--vdiff-fg` / `--vdiff-primary` / `--vdiff-mono`）、`:where(...)` テーブルフォールバック、`.vdiff-table-*` / `.vdiff-wrap-block` / タスクリスト / 行・列セル / `.vdiff-tabbed-diff` / `.vdiff-hunk-counter` / `.vdiff-info-note`
 
 ---
 
@@ -109,7 +123,7 @@
 他リポジトリを開いた状態で、以下のプロンプトをそのまま渡せば安全に水平展開できます。
 
 ```markdown
-参照元リポジトリのバージョン比較機能の不具合修正（`HANDOVER_DIFF_RENDERING_FIX.md`）を、このリポジトリへ水平展開してください。
+参照元リポジトリのバージョン比較機能の不具合修正・改善（`HANDOVER_DIFF_RENDERING_FIX.md`）を、このリポジトリへ水平展開してください。
 
 ### 対象ファイル（このリポジトリの構成に合わせてパス確認すること）
 - `hooks/version_history.py`
@@ -121,12 +135,12 @@
 2. 以下の修正を漏れなく反映すること：
    - `hooks/version_history.py`:
      - BOM・YAML フロントマター除去（`_strip_frontmatter`）、`_extract_title` の frontmatter `title` 対応、`tables`/`fenced_code` 保証および個別拡張フォールバック。
-     - 誤 `WORKING_TREE` / 誤「追加」防止：`_find_repo_root` の `.resolve()`、`_get_commits` の `git log` 順序保持＋UTC `%ct` マージ＋`HEAD` 補完、作業ツリーを常に実 `HEAD` と比較、`.svg` CRLF 正規化、`git ls-tree -r -l` による画像サイズ上限（`0 < size <= 1 MiB`）一致、`.gitignore` 除外（`git check-ignore --stdin -z`）、NFC 正規化・`docs_rel` / `os.path.samefile` 大文字小文字正規化、URL エンコード日本語画像の `unquote`、`docs_rel`・`use_directory_urls` 出力。
+     - 誤 `WORKING_TREE` / 誤「追加」／タグ欠落防止：`_find_repo_root` の `.resolve()`、`_get_tags_by_commit` 自然順ソート、`_get_commits` の `git log` 順序保持＋UTC `%ct` マージ＋`HEAD` 補完＋全タグ保持、作業ツリーを常に実 `HEAD` と比較、`.svg` CRLF 正規化、`git ls-tree -r -l` 画像サイズ一致、`.gitignore` 除外（`docs_rel` 正規化付き）、NFC・`samefile` 大文字小文字正規化、単一/二重クォート＆大文字小文字フォールバック画像解決、`docs_rel`・`use_directory_urls` 出力。
    - `docs/javascripts/version-diff.js`:
-     - 表・複合要素の崩れ防止：`markWholeNode` のラッパー方式（`<table>` へ直接 `class` を付けず `.vdiff-table-block` で包む／複合 Material ブロックを `.vdiff-wrap-block` で包む）、テーブル専用差分エンジン（`diffTableElement` / `tableHasHeaderRow` / `buildColumnPlan` / `diffTableCell`）、全要素への `hasBlockChildren` 適用、`diffTabbedSetElement`、`.task-list-control` 保護、`<pre>`↔`div.highlight` ペアリング、`diffTextNodes`、`enhanceRenderedDiffDom`。
-     - 誤差分・誤「追加」・UI 不具合防止：`canonicalHtml`（`__span` / `__codelineno` / `__tabbed` / `data-tabs` / 重複見出し ID 正規化）、ゼロ差分高速パス（HTML/コード/Mermaid/画像/タブ）、ヘッダーなし HTML 表の位置合わせ、`fallbackDiff` の `keyFn`、SVG 全文キー、`computeChangedFiles` / `splitLines` の BOM・改行正規化、ソース差分統計、`tagsOnly` から `WORKING_TREE` 除外、`?to=` 単独指定保持、非表示図タブ内ハンクのジャンプ除外、日本語 URL/`use_directory_urls: false` 対応、`MutationObserver` 解除。
+     - 表・複合要素の崩れ防止：`markWholeNode` のラッパー方式（`.vdiff-table-block` / `.vdiff-wrap-block`）、テーブル専用差分エンジン（`diffTableElement` / `tableHasHeaderRow` / `joinCellsText` / `buildColumnPlan` / `diffTableCell` / `sameSpanLayout` 行比較）、全要素 `hasBlockChildren`、`diffTabbedSetElement`、`SUMMARY`/`.admonition-title` ペアリング、`.task-list-control` 保護、`<pre>`↔`div.highlight`/`codehilite` ペアリング、`diffTextNodes`、`enhanceRenderedDiffDom`。
+     - 誤差分・誤「追加」・UI 改善：`canonicalHtml`（`__span` / `__codelineno` / `__tabbed` / `data-tabs` / 重複見出し ID）、ゼロ差分高速パス、`COMMENT_NODE` 除外、`fallbackDiff` `keyFn`、単独 `<svg>`/絵文字/`.twemoji`/`linkHref` 検出、非 Visual 変更時バナー、Unified ブロック整形＋ソース類似度ガード＋ハンクカウンター（`1 / N`）、`tagsOnly` 同一バージョン防止、`?to=` 保持、非表示図タブ除外、日本語 URL/`use_directory_urls: false`/非 Material テーマ対応、遅延 Mermaid＋読込リトライ、`MutationObserver` 解除。
    - `docs/stylesheets/version-diff.css`:
-     - 詳細度 0（`:where(...)`）テーブルフォールバック、`.vdiff-table-scroll` / `.vdiff-table-block` / `.vdiff-wrap-block`、行左枠線 `:first-child` 統一、列セル差分（`.vdiff-table-cell-ins/del/empty`）、タスクリスト位置補正、`.vdiff-tabbed-diff` およびアクティブタブ下線。
+     - テーマ非依存 CSS 変数フォールバック（`--vdiff-fg` / `--vdiff-primary` / `--vdiff-mono`）、詳細度 0（`:where(...)`）テーブルフォールバック、`.vdiff-table-*` / `.vdiff-wrap-block`、行左枠線 `:first-child` 統一、列セル差分、タスクリスト補正、`.vdiff-tabbed-diff`、`.vdiff-hunk-counter` / `.vdiff-info-note`。
 3. 既存ドキュメント（`.md`）や `mkdocs.yml` は原則変更しないこと。
 4. 修正後に `node --check`（JS）および `mkdocs build --strict --clean` を実行し、警告・エラー 0 件であること、クリーンな作業ツリーで `WORKING_TREE` が誤生成されないこと、および表・複合要素の差分表示が正常であることを確認して報告すること。
 ```
@@ -144,18 +158,19 @@
 2. **誤「追加」・誤 `WORKING_TREE`・誤差分ゼロの確認**
    - [ ] **クリーンな作業ツリー**: `git status` がクリーンな状態（Windows の CRLF `.svg`・`.gitignore` 対象ファイル・1 MiB 超画像がある場合を含む）で `[作業中]`（`WORKING_TREE`）が誤生成されない
    - [ ] **同一バージョン比較**: 同じバージョン同士（または内容同一のバージョン同士）を比較して「変更 0 件」「+0箇所 / -0箇所」になる
-   - [ ] **連番 ID シフト**: ページ上部にコードブロック（`linenums` 含む）・タブ・見出しを追加した際、下部の未変更ブロックが差分・追加扱いにならない
-   - [ ] **ヘッダーなし HTML 表**: `<thead>` / `<th>` のない HTML 表の 1 行目変更で偽の列追加が起きない
-   - [ ] **フィルタ・URL・ナビゲーション**: 「タグ付きのみ」に `WORKING_TREE` が入らない、`?to=` 単独指定が上書きされない、日本語 URL ページでも「差分を比較」ボタンが表示される、`↓ 次の差分` が非表示タブで止まらない
+   - [ ] **古いタグ保持**: `max_commits` 件を超える履歴があっても過去のタグ付きリリースが選択肢に残る
+   - [ ] **連番 ID シフト・コメント**: 上部へのコード／タブ／見出し追加で下部未変更ブロックが差分にならず、`<!-- comment -->` が本文に露出しない
+   - [ ] **ヘッダーなし HTML 表・`rowspan` 表**: `<thead>`/`<th>` のない表で偽の列追加が起きず、`rowspan` 同一レイアウト表で行が倍増しない
+   - [ ] **フィルタ・URL・ナビゲーション**: 「タグ付きのみ」チェック時に同一バージョン比較にならず、`?to=` 単独指定が上書きされず、日本語 URL や `↓ 次の差分`（カウンター `1 / N`）が正常動作する
 3. **表（テーブル）のレンダリング確認**
    - [ ] **新規追加ページ／新規追加テーブル／削除テーブル**: 枠線・ヘッダー太字・セル余白・行区切りが通常ページと同じ表形式で表示され、外側が緑／赤枠で囲まれる
    - [ ] **列を追加・削除したテーブル**: 列ずれや単語単位のセル分裂が起きず、追加列が緑・削除列が赤で整列表示される
    - [ ] **行を追加・削除したテーブル**: 左アクセント線が行先頭列のみに表示され、既存セルの文字差分も維持される
    - [ ] **定義リスト（`<dd>`）・引用・折りたたみ・タブ・セル内の表／リスト**: 表が 1 セルごとに分解されず表形式を維持する
    - [ ] **ソース差分（Unified / Side-by-Side）およびコードブロック（`linenums` 付き）**: `.vdiff-source-table` と `.highlighttable` が通常テーブル用ラップや CSS の影響を受けていない
-4. **その他複合要素（水平展開分）の確認**
+4. **その他複合要素（水平展開分）＆テーマ互換の確認**
    - [ ] **YAML フロントマター付きページ**: `title:` や `tags:` が `<hr>` / `<p>` として差分表示に出ていない
    - [ ] **タブ切替（`.tabbed-set`）**: 変更のあるタブは全タブの差分がカード表示され、未変更のタブはクリック切替と選択中下線が機能する
-   - [ ] **折りたたみ（`???` `<details>`）**: 内部に差分がある場合は自動で開いた状態で表示され、`↑ 前の差分` / `↓ 次の差分` でジャンプできる
-   - [ ] **タスクリスト・SVG アイコン**: 追加／削除行でチェックアイコンが左枠線と重ならず、チェック状態変更時もアイコンが消えず、SVG アイコン差し替えが差分検出される
-   - [ ] **ライト／ダークモード両対応**: 両テーマでコントラストと罫線が見やすい
+   - [ ] **折りたたみ（`???` `<details>`）＆アドモニション**: 内部に差分がある `<details>` は自動展開し、`<summary>` や `.admonition-title` が 2 個に分裂せずインライン差分になる
+   - [ ] **タスクリスト・SVG アイコン・リンク `href`**: チェックアイコン位置が崩れず、SVG アイコンやリンク URL のみの変更も検出される
+   - [ ] **ライト／ダーク／非 Material テーマ**: 両配色・非 Material テーマでもボタン・タブ・罫線が視認できる
