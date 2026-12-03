@@ -438,9 +438,128 @@ li.vdiff-block-del {
   text-decoration-color: var(--vdiff-del-border);
 }
 
+/* Fallback table styling (zero specificity so Material's table:not([class]) remains authoritative) */
+:where(.vdiff-rendered table:not(.highlighttable):not(.vdiff-source-table)) {
+  display: table;
+  border-collapse: collapse;
+  border-spacing: 0;
+  max-width: 100%;
+  font-size: 0.75rem;
+  background-color: var(--md-default-bg-color, var(--vdiff-bg));
+  border: 1px solid var(--md-typeset-table-color, var(--vdiff-border));
+  border-radius: 0.15rem;
+}
+
+:where(.vdiff-rendered table:not(.highlighttable):not(.vdiff-source-table) th) {
+  min-width: 5rem;
+  padding: 0.65rem 0.9rem;
+  font-weight: 700;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--md-typeset-table-color, var(--vdiff-border));
+}
+
+:where(.vdiff-rendered table:not(.highlighttable):not(.vdiff-source-table) td) {
+  padding: 0.65rem 0.9rem;
+  vertical-align: top;
+  border-top: 1px solid var(--md-typeset-table-color, var(--vdiff-border));
+}
+
+/* Native scroll wrapper for tables inside rendered diff */
+.vdiff-rendered .vdiff-table-scroll {
+  margin: 0.75rem 0;
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.vdiff-rendered .vdiff-table-scroll > .md-typeset__table {
+  display: inline-block;
+  padding: 0;
+  margin-bottom: 0;
+}
+
+.vdiff-rendered .vdiff-table-scroll table:not(.highlighttable):not(.vdiff-source-table) {
+  display: table;
+  margin: 0;
+}
+
+/* Whole added / deleted table wrapper (keeps <table> classless for Material CSS) */
+.vdiff-table-block {
+  padding: 0.6rem 0.75rem !important;
+  margin: 0.75rem 0 !important;
+}
+
+.vdiff-table-block .vdiff-table-scroll {
+  margin: 0;
+}
+
+.vdiff-table-block.vdiff-block-ins table:not(.highlighttable):not(.vdiff-source-table) th,
+.vdiff-table-block.vdiff-block-ins table:not(.highlighttable):not(.vdiff-source-table) td {
+  background: var(--vdiff-ins-block-bg);
+}
+
+.vdiff-table-block.vdiff-block-del table:not(.highlighttable):not(.vdiff-source-table) th,
+.vdiff-table-block.vdiff-block-del table:not(.highlighttable):not(.vdiff-source-table) td {
+  background: var(--vdiff-del-block-bg);
+  color: var(--vdiff-del-text);
+  text-decoration: line-through;
+  text-decoration-color: var(--vdiff-del-border);
+}
+
+/* Whole added / deleted composite Material block wrapper (admonition, details, highlight, list, etc.) */
+.vdiff-wrap-block {
+  padding: 0.5rem 0.75rem !important;
+  margin: 0.65rem 0 !important;
+}
+
+.vdiff-wrap-block > :first-child {
+  margin-top: 0 !important;
+}
+
+.vdiff-wrap-block > :last-child {
+  margin-bottom: 0 !important;
+}
+
+.vdiff-wrap-block > ul,
+.vdiff-wrap-block > ol {
+  margin-left: 1.25em;
+}
+
+.vdiff-wrap-block > ul.task-list {
+  margin-left: 1.8em;
+}
+
+/* Prevent task-list checkbox indicator from colliding with diff left border */
+.vdiff-rendered li.task-list-item.vdiff-block-ins,
+.vdiff-rendered li.task-list-item.vdiff-block-del {
+  padding-left: 2.15em !important;
+}
+
+.vdiff-rendered li.task-list-item.vdiff-block-ins > .task-list-control .task-list-indicator::before,
+.vdiff-rendered li.task-list-item.vdiff-block-del > .task-list-control .task-list-indicator::before {
+  left: 0.55em;
+  top: 0.5em;
+}
+
+.vdiff-rendered del.vdiff-del > .task-list-control {
+  display: none;
+}
+
+.vdiff-rendered ins.vdiff-ins:has(> .task-list-control:only-child),
+.vdiff-rendered del.vdiff-del:has(> .task-list-control:only-child) {
+  padding: 0;
+  border-bottom: none;
+  background: transparent;
+}
+
+/* Table row & column-level diff highlights */
 tr.vdiff-row-ins td,
 tr.vdiff-row-ins th {
   background: var(--vdiff-ins-block-bg) !important;
+}
+
+tr.vdiff-row-ins > td:first-child,
+tr.vdiff-row-ins > th:first-child {
   border-left: 3px solid var(--vdiff-ins-border);
 }
 
@@ -449,6 +568,113 @@ tr.vdiff-row-del th {
   background: var(--vdiff-del-block-bg) !important;
   color: var(--vdiff-del-text);
   text-decoration: line-through;
+  text-decoration-color: var(--vdiff-del-border);
+}
+
+tr.vdiff-row-del > td:first-child,
+tr.vdiff-row-del > th:first-child {
+  border-left: 3px solid var(--vdiff-del-border);
+}
+
+td.vdiff-table-cell-ins,
+th.vdiff-table-cell-ins {
+  background: var(--vdiff-ins-bg) !important;
+  color: var(--vdiff-ins-text);
+  box-shadow: inset 3px 0 0 var(--vdiff-ins-border);
+}
+
+td.vdiff-table-cell-del,
+th.vdiff-table-cell-del {
+  background: var(--vdiff-del-bg) !important;
+  color: var(--vdiff-del-text);
+  text-decoration: line-through;
+  text-decoration-color: var(--vdiff-del-border);
+  box-shadow: inset 3px 0 0 var(--vdiff-del-border);
+}
+
+td.vdiff-table-cell-empty,
+th.vdiff-table-cell-empty {
+  background: var(--vdiff-gutter-bg) !important;
+  opacity: 0.45;
+}
+
+/* Tabbed block diff panels & intact tabbed-set active indicator */
+.vdiff-tabbed-diff {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  margin: 0.75rem 0;
+}
+
+.vdiff-tabbed-item {
+  border: 1px solid var(--vdiff-border);
+  border-radius: 0.4rem;
+  overflow: hidden;
+  background: var(--vdiff-bg);
+}
+
+.vdiff-tabbed-item--ins {
+  border-color: var(--vdiff-ins-border);
+  border-left-width: 4px;
+}
+
+.vdiff-tabbed-item--del {
+  border-color: var(--vdiff-del-border);
+  border-left-width: 4px;
+  opacity: 0.92;
+}
+
+.vdiff-tabbed-item--mod {
+  border-color: var(--vdiff-border);
+  border-left: 4px solid #d97706;
+}
+
+.vdiff-tabbed-item-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.4rem 0.75rem;
+  background: var(--vdiff-gutter-bg);
+  border-bottom: 1px solid var(--vdiff-border);
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.vdiff-tabbed-item--ins > .vdiff-tabbed-item-header {
+  background: var(--vdiff-ins-block-bg);
+  color: var(--vdiff-ins-text);
+}
+
+.vdiff-tabbed-item--del > .vdiff-tabbed-item-header {
+  background: var(--vdiff-del-block-bg);
+  color: var(--vdiff-del-text);
+}
+
+.vdiff-tabbed-item-body {
+  padding: 0.75rem;
+}
+
+.vdiff-tabbed-item-body > :first-child {
+  margin-top: 0;
+}
+
+.vdiff-tabbed-item-body > :last-child {
+  margin-bottom: 0;
+}
+
+.vdiff-rendered .tabbed-set > input:nth-child(1):checked ~ .tabbed-labels > :nth-child(1),
+.vdiff-rendered .tabbed-set > input:nth-child(2):checked ~ .tabbed-labels > :nth-child(2),
+.vdiff-rendered .tabbed-set > input:nth-child(3):checked ~ .tabbed-labels > :nth-child(3),
+.vdiff-rendered .tabbed-set > input:nth-child(4):checked ~ .tabbed-labels > :nth-child(4),
+.vdiff-rendered .tabbed-set > input:nth-child(5):checked ~ .tabbed-labels > :nth-child(5),
+.vdiff-rendered .tabbed-set > input:nth-child(6):checked ~ .tabbed-labels > :nth-child(6),
+.vdiff-rendered .tabbed-set > input:nth-child(7):checked ~ .tabbed-labels > :nth-child(7),
+.vdiff-rendered .tabbed-set > input:nth-child(8):checked ~ .tabbed-labels > :nth-child(8),
+.vdiff-rendered .tabbed-set > input:nth-child(9):checked ~ .tabbed-labels > :nth-child(9),
+.vdiff-rendered .tabbed-set > input:nth-child(10):checked ~ .tabbed-labels > :nth-child(10) {
+  color: var(--md-accent-fg-color, var(--md-primary-fg-color));
+  border-bottom: 2px solid currentColor;
 }
 
 .vdiff-code-diff {

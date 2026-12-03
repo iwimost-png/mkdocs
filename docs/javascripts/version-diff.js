@@ -75,7 +75,7 @@
   /* --------------------------------------------------------------------------
      Generic LCS Diff (prefix/suffix trimmed + large-sequence safe)
      -------------------------------------------------------------------------- */
-  function diffSequence(a, b, eqFn) {
+  function diffSequence(a, b, eqFn, keyFn) {
     const eq = eqFn || ((x, y) => x === y);
     let start = 0;
     let endA = a.length;
@@ -96,7 +96,7 @@
 
     const midA = a.slice(start, endA);
     const midB = b.slice(start, endB);
-    const middle = computeMiddleDiff(midA, midB, eq, start, start);
+    const middle = computeMiddleDiff(midA, midB, eq, start, start, keyFn);
 
     const suffix = [];
     const sufLen = a.length - endA;
@@ -112,7 +112,7 @@
     return prefix.concat(middle, suffix);
   }
 
-  function computeMiddleDiff(a, b, eq, offsetA, offsetB) {
+  function computeMiddleDiff(a, b, eq, offsetA, offsetB, keyFn) {
     const m = a.length;
     const n = b.length;
     if (m === 0 && n === 0) return [];
@@ -124,7 +124,7 @@
     }
 
     if (m * n > 450000) {
-      return fallbackDiff(a, b, eq, offsetA, offsetB);
+      return fallbackDiff(a, b, eq, offsetA, offsetB, keyFn);
     }
 
     const cols = n + 1;
@@ -171,11 +171,18 @@
     return ops;
   }
 
-  function fallbackDiff(a, b, eq, offsetA, offsetB) {
+  function fallbackDiff(a, b, eq, offsetA, offsetB, keyFn) {
+    const getKey =
+      keyFn ||
+      ((v) => {
+        if (typeof v === "string") return v;
+        if (v && typeof v.key === "string") return v.key;
+        return null;
+      });
     const mapB = new Map();
     for (let j = 0; j < b.length; j++) {
-      const key = typeof b[j] === "string" ? b[j] : null;
-      if (key === null) continue;
+      const key = getKey(b[j]);
+      if (key === null || key === undefined) continue;
       if (!mapB.has(key)) mapB.set(key, j);
       else mapB.set(key, -1);
     }
@@ -190,8 +197,8 @@
         j++;
         continue;
       }
-      const key = typeof a[i] === "string" ? a[i] : null;
-      const matchJ = key !== null ? mapB.get(key) : undefined;
+      const key = getKey(a[i]);
+      const matchJ = key !== null && key !== undefined ? mapB.get(key) : undefined;
       if (matchJ !== undefined && matchJ > j && matchJ - j < 80) {
         while (j < matchJ) {
           ops.push({ type: "ins", value: b[j], oldIndex: -1, newIndex: offsetB + j });
@@ -218,7 +225,7 @@
      -------------------------------------------------------------------------- */
   function splitLines(text) {
     if (!text) return [];
-    const normalized = text.replace(/\r\n/g, "\n");
+    const normalized = text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
     const lines = normalized.split("\n");
     if (lines.length > 0 && lines[lines.length - 1] === "") {
       lines.pop();
@@ -889,6 +896,9 @@
   function buildMermaidDiffElement(oldEl, newEl, stats) {
     const oldSrc = (oldEl.textContent || "").trim();
     const newSrc = (newEl.textContent || "").trim();
+    if (oldSrc === newSrc) {
+      return newEl.cloneNode(true);
+    }
     const lineStats = computeLineStats(oldSrc, newSrc);
     stats.ins += lineStats.ins;
     stats.del += lineStats.del;
@@ -1132,6 +1142,8 @@
   /* --------------------------------------------------------------------------
      Rendered HTML Visual Diff Engine (DOM-tree aware, preserves structure)
      -------------------------------------------------------------------------- */
+  let tabbedRenderSeq = 0;
+
   const CONTAINER_TAGS = new Set([
     "DIV",
     "UL",
@@ -1145,6 +1157,29 @@
     "DL",
     "SECTION",
     "ARTICLE",
+    "FIGURE",
+    "FIGCAPTION",
+    "MAIN",
+    "ASIDE",
+    "HEADER",
+    "FOOTER",
+    "NAV",
+    "FORM",
+    "FIELDSET",
+  ]);
+
+  const BLOCK_CHILD_TAGS = new Set([
+    ...CONTAINER_TAGS,
+    "P",
+    "PRE",
+    "HR",
+    "H1",
+    "H2",
+    "H3",
+    "H4",
+    "H5",
+    "H6",
+    "ADDRESS",
   ]);
 
   function getSignificantChildren(parent) {
@@ -1158,9 +1193,21 @@
     return out;
   }
 
+  function canonicalHtml(html) {
+    if (!html) return "";
+    return html
+      .replace(/\s+id="__span-\d+-\d+"/g, "")
+      .replace(/\s+(?:id|name|href)="#?__codelineno-\d+-\d+"/g, "")
+      .replace(/\s+(?:id|for|name)="__tabbed_\d+_\d+"/g, "")
+      .replace(/\s+name="__tabbed_\d+"/g, "")
+      .replace(/\s+data-tabs="\d+:\d+"/g, "")
+      .replace(/(<h[1-6]\b[^>]*?\bid="[^"]*?)_\d+"/gi, '$1"')
+      .replace(/(<h[1-6]\b[^>]*?)\s+id=""/gi, "$1");
+  }
+
   function nodeSignature(node) {
     if (node.nodeType === Node.ELEMENT_NODE) {
-      return node.outerHTML;
+      return canonicalHtml(node.outerHTML);
     }
     return "#TEXT:" + node.textContent;
   }
@@ -1189,8 +1236,50 @@
 
   function isCodeBlockEl(el) {
     if (!el || el.nodeType !== Node.ELEMENT_NODE) return false;
+    if (isMermaidEl(el)) return false;
     if (el.tagName === "PRE") return true;
     if (el.tagName === "DIV" && el.classList.contains("highlight")) return true;
+    return false;
+  }
+
+  function isDataTableEl(el) {
+    return Boolean(
+      el &&
+        el.nodeType === Node.ELEMENT_NODE &&
+        el.tagName === "TABLE" &&
+        !el.classList.contains("highlighttable") &&
+        !el.classList.contains("vdiff-source-table")
+    );
+  }
+
+  function isTabbedSetEl(el) {
+    return Boolean(
+      el &&
+        el.nodeType === Node.ELEMENT_NODE &&
+        el.tagName === "DIV" &&
+        el.classList.contains("tabbed-set")
+    );
+  }
+
+  function shouldWrapWholeElement(el) {
+    if (!el || el.nodeType !== Node.ELEMENT_NODE) return false;
+    const tag = el.tagName;
+    if (isDataTableEl(el)) return true;
+    if (tag === "DETAILS" || tag === "BLOCKQUOTE" || tag === "FIGURE" || tag === "HR") return true;
+    if (tag === "UL" || tag === "OL") {
+      if (el.parentElement && el.parentElement.classList.contains("grid")) return false;
+      return true;
+    }
+    if (
+      tag === "DIV" &&
+      (el.classList.contains("admonition") ||
+        el.classList.contains("tabbed-set") ||
+        el.classList.contains("highlight") ||
+        el.classList.contains("grid") ||
+        el.classList.contains("footnote"))
+    ) {
+      return true;
+    }
     return false;
   }
 
@@ -1210,6 +1299,9 @@
   function buildCodeBlockDiffElement(oldEl, newEl, stats) {
     const oldLines = splitLines(extractCodeText(oldEl));
     const newLines = splitLines(extractCodeText(newEl));
+    if (oldLines.length === newLines.length && oldLines.every((line, idx) => line === newLines[idx])) {
+      return newEl.cloneNode(true);
+    }
     const ops = diffSequence(oldLines, newLines);
 
     const wrap = document.createElement("div");
@@ -1240,20 +1332,80 @@
     return wrap;
   }
 
+  function normalizeCellKey(cell) {
+    return (cell ? cell.textContent || "" : "").replace(/\s+/g, " ").trim();
+  }
+
+  function getTableRowCells(tr) {
+    return Array.from(tr.children).filter((el) => el.tagName === "TD" || el.tagName === "TH");
+  }
+
+  function getTableHeaderRow(table) {
+    const thead = table.querySelector(":scope > thead");
+    if (thead) {
+      const tr = thead.querySelector(":scope > tr");
+      if (tr) return tr;
+    }
+    return table.querySelector("tr");
+  }
+
+  function tableHasHeaderRow(table) {
+    const thead = table.querySelector(":scope > thead");
+    if (thead && thead.querySelector(":scope > tr")) return true;
+    const firstTr = table.querySelector("tr");
+    if (!firstTr) return false;
+    return getTableRowCells(firstTr).some((c) => c.tagName === "TH");
+  }
+
+  function canPairTables(oldTable, newTable) {
+    const oldHdr = getTableHeaderRow(oldTable);
+    const newHdr = getTableHeaderRow(newTable);
+    const oldHdrCells = oldHdr ? getTableRowCells(oldHdr) : [];
+    const newHdrCells = newHdr ? getTableRowCells(newHdr) : [];
+    if (tableHasHeaderRow(oldTable) && tableHasHeaderRow(newTable)) {
+      const oldKeys = oldHdrCells.map((c) => normalizeCellKey(c).toLowerCase()).filter(Boolean);
+      const newKeys = new Set(newHdrCells.map((c) => normalizeCellKey(c).toLowerCase()).filter(Boolean));
+      for (const k of oldKeys) {
+        if (newKeys.has(k)) return true;
+      }
+    }
+    const overallSim = textSimilarity(oldTable.textContent, newTable.textContent);
+    if (overallSim >= 0.15) return true;
+    if (oldHdrCells.length > 0 && oldHdrCells.length === newHdrCells.length) {
+      const hdrSim = textSimilarity(oldHdr.textContent, newHdr.textContent);
+      if (hdrSim >= 0.25 || overallSim >= 0.08) return true;
+    }
+    return false;
+  }
+
   function canPairElements(oldNode, newNode) {
+    if (oldNode.nodeType === Node.TEXT_NODE && newNode.nodeType === Node.TEXT_NODE) {
+      return textSimilarity(oldNode.textContent, newNode.textContent) >= 0.25;
+    }
     if (oldNode.nodeType !== Node.ELEMENT_NODE || newNode.nodeType !== Node.ELEMENT_NODE) {
       return false;
     }
-    if (oldNode.tagName !== newNode.tagName) return false;
-    if (isMermaidEl(oldNode) && isMermaidEl(newNode)) {
-      return detectMermaidType(oldNode.textContent) === detectMermaidType(newNode.textContent);
+    if (isMermaidEl(oldNode) || isMermaidEl(newNode)) {
+      return (
+        isMermaidEl(oldNode) &&
+        isMermaidEl(newNode) &&
+        detectMermaidType(oldNode.textContent) === detectMermaidType(newNode.textContent)
+      );
     }
+    if (isCodeBlockEl(oldNode) || isCodeBlockEl(newNode)) {
+      return isCodeBlockEl(oldNode) && isCodeBlockEl(newNode);
+    }
+    if (oldNode.tagName !== newNode.tagName) return false;
     if (extractSingleImage(oldNode) && extractSingleImage(newNode)) {
       return true;
     }
-    if (isCodeBlockEl(oldNode) && isCodeBlockEl(newNode)) return true;
+    if (isDataTableEl(oldNode) && isDataTableEl(newNode)) {
+      return canPairTables(oldNode, newNode);
+    }
+    if (isTabbedSetEl(oldNode) && isTabbedSetEl(newNode)) {
+      return true;
+    }
     if (
-      oldNode.tagName === "TABLE" ||
       oldNode.tagName === "THEAD" ||
       oldNode.tagName === "TBODY" ||
       oldNode.tagName === "TFOOT" ||
@@ -1269,6 +1421,9 @@
       const oldTab = oldNode.classList.contains("tabbed-set");
       const newTab = newNode.classList.contains("tabbed-set");
       if (oldTab !== newTab) return false;
+      const oldGrid = oldNode.classList.contains("grid");
+      const newGrid = newNode.classList.contains("grid");
+      if (oldGrid !== newGrid) return false;
     }
     return textSimilarity(oldNode.textContent, newNode.textContent) >= 0.25;
   }
@@ -1292,6 +1447,18 @@
       if (node.nodeType !== Node.ELEMENT_NODE) return;
 
       const tag = node.tagName;
+      if (tag === "LABEL" && node.classList.contains("task-list-control")) {
+        const cb = node.querySelector('input[type="checkbox"]');
+        const checkedKey = cb && cb.checked ? "checked" : "unchecked";
+        atoms.push({
+          kind: "void",
+          key: `<TASKBOX:${checkedKey}>`,
+          node: node.cloneNode(true),
+          ancestors: ancestors.slice(),
+        });
+        return;
+      }
+
       if (tag === "BR" || tag === "IMG" || tag === "SVG" || tag === "INPUT") {
         const checkedKey = tag === "INPUT" ? (node.checked ? ":checked" : ":unchecked") : "";
         const imgKey =
@@ -1310,7 +1477,17 @@
       if (tag === "SPAN" && node.classList.contains("twemoji")) {
         atoms.push({
           kind: "void",
-          key: "<ICON:" + (node.textContent || node.innerHTML.slice(0, 40)) + ">",
+          key: "<ICON:" + (node.textContent || node.innerHTML) + ">",
+          node: node.cloneNode(true),
+          ancestors: ancestors.slice(),
+        });
+        return;
+      }
+
+      if (node.childNodes.length === 0 && node.className) {
+        atoms.push({
+          kind: "void",
+          key: `<EMPTY:${tag}:${node.className}>`,
           node: node.cloneNode(true),
           ancestors: ancestors.slice(),
         });
@@ -1346,7 +1523,23 @@
   }
 
   function mergeAdjacentInlineElements(parent) {
-    const MERGEABLE = new Set(["CODE", "STRONG", "EM", "B", "I", "A", "SUP", "SUB"]);
+    const MERGEABLE = new Set([
+      "CODE",
+      "STRONG",
+      "EM",
+      "B",
+      "I",
+      "A",
+      "SUP",
+      "SUB",
+      "SPAN",
+      "MARK",
+      "KBD",
+      "S",
+      "U",
+      "SMALL",
+      "ABBR",
+    ]);
     let node = parent.firstChild;
     while (node && node.nextSibling) {
       const next = node.nextSibling;
@@ -1356,6 +1549,8 @@
         node.tagName === next.tagName &&
         MERGEABLE.has(node.tagName) &&
         node.getAttribute("href") === next.getAttribute("href") &&
+        node.getAttribute("style") === next.getAttribute("style") &&
+        node.getAttribute("title") === next.getAttribute("title") &&
         node.className === next.className
       ) {
         while (next.firstChild) node.appendChild(next.firstChild);
@@ -1370,6 +1565,40 @@
     if (node && node.nodeType === Node.ELEMENT_NODE) {
       mergeAdjacentInlineElements(node);
     }
+  }
+
+  function diffTextNodes(oldTextNode, newTextNode, stats) {
+    const frag = document.createDocumentFragment();
+    const ops = diffSequence(
+      tokenizeInline(oldTextNode.textContent || ""),
+      tokenizeInline(newTextNode.textContent || "")
+    );
+    let i = 0;
+    while (i < ops.length) {
+      const type = ops[i].type;
+      if (type === "equal") {
+        let txt = "";
+        while (i < ops.length && ops[i].type === "equal") {
+          txt += ops[i].value;
+          i++;
+        }
+        frag.appendChild(document.createTextNode(txt));
+      } else {
+        const wrapper = document.createElement(type === "ins" ? "ins" : "del");
+        wrapper.className = type === "ins" ? "vdiff-ins" : "vdiff-del";
+        wrapper.setAttribute("data-vdiff-hunk", "1");
+        let txt = "";
+        while (i < ops.length && ops[i].type === type) {
+          txt += ops[i].value;
+          i++;
+        }
+        wrapper.textContent = txt;
+        if (type === "ins") stats.ins++;
+        else stats.del++;
+        frag.appendChild(wrapper);
+      }
+    }
+    return frag;
   }
 
   function diffInlineElements(oldEl, newEl, stats) {
@@ -1403,46 +1632,658 @@
   }
 
   function markWholeNode(node, type, stats) {
-    const cls =
-      node.nodeType === Node.ELEMENT_NODE && node.tagName === "TR"
-        ? type === "ins"
-          ? "vdiff-row-ins"
-          : "vdiff-row-del"
-        : type === "ins"
-        ? "vdiff-block-ins"
-        : "vdiff-block-del";
-
     if (type === "ins") stats.ins++;
     else stats.del++;
 
-    if (node.nodeType === Node.ELEMENT_NODE) {
+    if (node.nodeType !== Node.ELEMENT_NODE) {
+      const span = document.createElement(type === "ins" ? "ins" : "del");
+      span.className = type === "ins" ? "vdiff-ins" : "vdiff-del";
+      span.setAttribute("data-vdiff-hunk", "1");
+      span.textContent = node.textContent;
+      return span;
+    }
+
+    const tag = node.tagName;
+    const blockCls = type === "ins" ? "vdiff-block-ins" : "vdiff-block-del";
+    const rowCls = type === "ins" ? "vdiff-row-ins" : "vdiff-row-del";
+    const cellCls = type === "ins" ? "vdiff-table-cell-ins" : "vdiff-table-cell-del";
+
+    if (tag === "TR") {
       const cloned = node.cloneNode(true);
-      cloned.classList.add(cls);
+      cloned.classList.add(rowCls);
       cloned.setAttribute("data-vdiff-hunk", "1");
       return cloned;
     }
-    const span = document.createElement(type === "ins" ? "ins" : "del");
-    span.className = type === "ins" ? "vdiff-ins" : "vdiff-del";
-    span.setAttribute("data-vdiff-hunk", "1");
-    span.textContent = node.textContent;
-    return span;
+
+    if (tag === "TD" || tag === "TH") {
+      const cloned = node.cloneNode(true);
+      cloned.classList.add(cellCls);
+      cloned.setAttribute("data-vdiff-hunk", "1");
+      return cloned;
+    }
+
+    if (tag === "THEAD" || tag === "TBODY" || tag === "TFOOT") {
+      const cloned = node.cloneNode(true);
+      const rows = Array.from(cloned.children).filter((el) => el.tagName === "TR");
+      rows.forEach((tr, idx) => {
+        tr.classList.add(rowCls);
+        if (idx === 0) tr.setAttribute("data-vdiff-hunk", "1");
+      });
+      if (rows.length === 0) cloned.setAttribute("data-vdiff-hunk", "1");
+      return cloned;
+    }
+
+    // Wrap <table> without adding any class onto <table> itself so Material's table:not([class]) stays intact
+    if (isDataTableEl(node)) {
+      const wrap = document.createElement("div");
+      wrap.className = `${blockCls} vdiff-table-block`;
+      wrap.setAttribute("data-vdiff-hunk", "1");
+      wrap.appendChild(node.cloneNode(true));
+      return wrap;
+    }
+
+    // Wrap composite Material blocks (admonition, details, highlight, tabbed-set, blockquote, list, grid, etc.)
+    if (shouldWrapWholeElement(node)) {
+      const wrap = document.createElement("div");
+      wrap.className = `${blockCls} vdiff-wrap-block`;
+      wrap.setAttribute("data-vdiff-hunk", "1");
+      wrap.appendChild(node.cloneNode(true));
+      return wrap;
+    }
+
+    const cloned = node.cloneNode(true);
+    cloned.classList.add(blockCls);
+    cloned.setAttribute("data-vdiff-hunk", "1");
+    return cloned;
   }
 
   function hasBlockChildren(el) {
+    if (!el || el.nodeType !== Node.ELEMENT_NODE) return false;
     for (const child of el.children) {
-      if (
-        CONTAINER_TAGS.has(child.tagName) ||
-        child.tagName === "P" ||
-        child.tagName === "PRE" ||
-        /^H[1-6]$/.test(child.tagName)
-      ) {
+      if (BLOCK_CHILD_TAGS.has(child.tagName)) {
         return true;
       }
     }
     return false;
   }
 
+  /* --------------------------------------------------------------------------
+     Table-Aware Diff Engine (preserves valid table structure & column alignment)
+     -------------------------------------------------------------------------- */
+  function hasComplexTableSpans(table) {
+    for (const cell of table.querySelectorAll("th, td")) {
+      const cs = Number(cell.getAttribute("colspan") || "1");
+      const rs = Number(cell.getAttribute("rowspan") || "1");
+      if (cs > 1 || rs > 1) return true;
+    }
+    return false;
+  }
+
+  function diffTableCell(oldCell, newCell, stats) {
+    if (canonicalHtml(oldCell.outerHTML) === canonicalHtml(newCell.outerHTML)) {
+      return newCell.cloneNode(true);
+    }
+    if (hasBlockChildren(oldCell) || hasBlockChildren(newCell)) {
+      const shell = newCell.cloneNode(false);
+      shell.appendChild(diffChildNodes(oldCell, newCell, stats));
+      return shell;
+    }
+    return diffInlineElements(oldCell, newCell, stats);
+  }
+
+  function buildColumnPlan(oldCells, newCells) {
+    const oldKeys = oldCells.map(normalizeCellKey);
+    const newKeys = newCells.map(normalizeCellKey);
+    const ops = diffSequence(oldKeys, newKeys);
+    const plan = [];
+    let idx = 0;
+
+    while (idx < ops.length) {
+      if (ops[idx].type === "equal") {
+        plan.push({ oldIdx: ops[idx].oldIndex, newIdx: ops[idx].newIndex });
+        idx++;
+        continue;
+      }
+      const dels = [];
+      const ins = [];
+      while (idx < ops.length && ops[idx].type === "del") {
+        dels.push(ops[idx].oldIndex);
+        idx++;
+      }
+      while (idx < ops.length && ops[idx].type === "ins") {
+        ins.push(ops[idx].newIndex);
+        idx++;
+      }
+
+      if (dels.length === ins.length) {
+        for (let k = 0; k < dels.length; k++) {
+          plan.push({ oldIdx: dels[k], newIdx: ins[k] });
+        }
+        continue;
+      }
+
+      let jStart = 0;
+      for (let i = 0; i < dels.length; i++) {
+        let bestJ = -1;
+        let bestScore = -1;
+        for (let j = jStart; j < ins.length; j++) {
+          const score = textSimilarity(oldKeys[dels[i]], newKeys[ins[j]]);
+          if (score >= 0.25 && score > bestScore) {
+            bestScore = score;
+            bestJ = j;
+          }
+        }
+        if (bestJ !== -1) {
+          for (let k = jStart; k < bestJ; k++) {
+            plan.push({ oldIdx: -1, newIdx: ins[k] });
+          }
+          plan.push({ oldIdx: dels[i], newIdx: ins[bestJ] });
+          jStart = bestJ + 1;
+        } else {
+          plan.push({ oldIdx: dels[i], newIdx: -1 });
+        }
+      }
+      for (let k = jStart; k < ins.length; k++) {
+        plan.push({ oldIdx: -1, newIdx: ins[k] });
+      }
+    }
+    return plan;
+  }
+
+  function diffTableRowFallback(oldTr, newTr, stats) {
+    const oldCells = getTableRowCells(oldTr);
+    const newCells = getTableRowCells(newTr);
+    if (oldCells.length === newCells.length) {
+      const tr = newTr.cloneNode(false);
+      for (let c = 0; c < newCells.length; c++) {
+        tr.appendChild(diffTableCell(oldCells[c], newCells[c], stats));
+      }
+      return tr;
+    }
+    const localPlan = buildColumnPlan(oldCells, newCells);
+    const tr = newTr.cloneNode(false);
+    for (const p of localPlan) {
+      const oc = p.oldIdx >= 0 ? oldCells[p.oldIdx] : null;
+      const nc = p.newIdx >= 0 ? newCells[p.newIdx] : null;
+      if (oc && nc) {
+        tr.appendChild(diffTableCell(oc, nc, stats));
+      } else if (nc) {
+        tr.appendChild(markWholeNode(nc, "ins", stats));
+      } else if (oc) {
+        tr.appendChild(markWholeNode(oc, "del", stats));
+      }
+    }
+    return tr;
+  }
+
+  function sharedRowExactMatch(oldTr, newTr, colPlan) {
+    const oldCells = getTableRowCells(oldTr);
+    const newCells = getTableRowCells(newTr);
+    let compared = 0;
+    for (const p of colPlan) {
+      if (p.oldIdx === -1 || p.newIdx === -1) continue;
+      const oc = oldCells[p.oldIdx];
+      const nc = newCells[p.newIdx];
+      if (!oc || !nc) return false;
+      if (canonicalHtml(oc.outerHTML) !== canonicalHtml(nc.outerHTML)) return false;
+      compared++;
+    }
+    return compared > 0;
+  }
+
+  function sharedRowSimilarity(oldTr, newTr, colPlan) {
+    const oldCells = getTableRowCells(oldTr);
+    const newCells = getTableRowCells(newTr);
+    const oldParts = [];
+    const newParts = [];
+    for (const p of colPlan) {
+      if (p.oldIdx === -1 || p.newIdx === -1) continue;
+      if (oldCells[p.oldIdx]) oldParts.push(oldCells[p.oldIdx].textContent || "");
+      if (newCells[p.newIdx]) newParts.push(newCells[p.newIdx].textContent || "");
+    }
+    if (oldParts.length === 0 && newParts.length === 0) {
+      return textSimilarity(oldTr.textContent, newTr.textContent);
+    }
+    return textSimilarity(oldParts.join(" "), newParts.join(" "));
+  }
+
+  function renderDiffTableRowByPlan(oldTr, newTr, colPlan, isHeader, stats) {
+    const oldCells = getTableRowCells(oldTr);
+    const newCells = getTableRowCells(newTr);
+    const hasColAddDel = colPlan.some((p) => p.oldIdx === -1 || p.newIdx === -1);
+    if (!hasColAddDel && canonicalHtml(oldTr.outerHTML) === canonicalHtml(newTr.outerHTML)) {
+      return newTr.cloneNode(true);
+    }
+    const maxOld = colPlan.reduce((m, p) => Math.max(m, p.oldIdx), -1);
+    const maxNew = colPlan.reduce((m, p) => Math.max(m, p.newIdx), -1);
+    if (maxOld >= oldCells.length || maxNew >= newCells.length) {
+      return diffTableRowFallback(oldTr, newTr, stats);
+    }
+    const tr = newTr.cloneNode(false);
+    for (const p of colPlan) {
+      const oc = p.oldIdx >= 0 ? oldCells[p.oldIdx] : null;
+      const nc = p.newIdx >= 0 ? newCells[p.newIdx] : null;
+      if (oc && nc) {
+        tr.appendChild(diffTableCell(oc, nc, stats));
+      } else if (nc) {
+        tr.appendChild(markWholeNode(nc, "ins", stats));
+      } else if (oc) {
+        tr.appendChild(markWholeNode(oc, "del", stats));
+      } else {
+        const empty = document.createElement(isHeader ? "th" : "td");
+        empty.className = "vdiff-table-cell-empty";
+        tr.appendChild(empty);
+      }
+    }
+    return tr;
+  }
+
+  function renderSingleTableRowByPlan(srcTr, type, colPlan, isHeader, stats) {
+    const cells = getTableRowCells(srcTr);
+    const tr = srcTr.cloneNode(false);
+    tr.classList.add(type === "ins" ? "vdiff-row-ins" : "vdiff-row-del");
+    tr.setAttribute("data-vdiff-hunk", "1");
+    if (type === "ins") stats.ins++;
+    else stats.del++;
+
+    const needsPad = colPlan.some((p) => (type === "ins" ? p.newIdx === -1 : p.oldIdx === -1));
+    if (!needsPad) {
+      for (const c of cells) tr.appendChild(c.cloneNode(true));
+      return tr;
+    }
+
+    for (const p of colPlan) {
+      const idx = type === "ins" ? p.newIdx : p.oldIdx;
+      if (idx >= 0 && idx < cells.length) {
+        tr.appendChild(cells[idx].cloneNode(true));
+      } else {
+        const empty = document.createElement(isHeader ? "th" : "td");
+        empty.className = "vdiff-table-cell-empty";
+        tr.appendChild(empty);
+      }
+    }
+    return tr;
+  }
+
+  function pairTableRows(dels, ins, colPlan, isHeader) {
+    if (isHeader && dels.length === 1 && ins.length === 1) {
+      return [{ oldRow: dels[0], newRow: ins[0] }];
+    }
+    const pairs = [];
+    let jStart = 0;
+    for (let i = 0; i < dels.length; i++) {
+      let bestJ = -1;
+      let bestScore = -1;
+      for (let j = jStart; j < ins.length; j++) {
+        const score = sharedRowSimilarity(dels[i], ins[j], colPlan);
+        if (score >= 0.25 && score > bestScore) {
+          bestScore = score;
+          bestJ = j;
+        }
+      }
+      if (bestJ !== -1) {
+        for (let k = jStart; k < bestJ; k++) {
+          pairs.push({ oldRow: null, newRow: ins[k] });
+        }
+        pairs.push({ oldRow: dels[i], newRow: ins[bestJ] });
+        jStart = bestJ + 1;
+      } else {
+        pairs.push({ oldRow: dels[i], newRow: null });
+      }
+    }
+    for (let k = jStart; k < ins.length; k++) {
+      pairs.push({ oldRow: null, newRow: ins[k] });
+    }
+    return pairs;
+  }
+
+  function diffTableSection(oldSec, newSec, colPlan, isHeader, stats) {
+    const outSec = (newSec || oldSec).cloneNode(false);
+    const oldRows = oldSec ? Array.from(oldSec.children).filter((el) => el.tagName === "TR") : [];
+    const newRows = newSec ? Array.from(newSec.children).filter((el) => el.tagName === "TR") : [];
+
+    if (oldRows.length === 0) {
+      for (const r of newRows) {
+        outSec.appendChild(renderSingleTableRowByPlan(r, "ins", colPlan, isHeader, stats));
+      }
+      return outSec;
+    }
+    if (newRows.length === 0) {
+      for (const r of oldRows) {
+        outSec.appendChild(renderSingleTableRowByPlan(r, "del", colPlan, isHeader, stats));
+      }
+      return outSec;
+    }
+
+    const ops = diffSequence(oldRows, newRows, (a, b) => sharedRowExactMatch(a, b, colPlan));
+    let idx = 0;
+    while (idx < ops.length) {
+      if (ops[idx].type === "equal") {
+        const oldRow = oldRows[ops[idx].oldIndex];
+        const newRow = newRows[ops[idx].newIndex];
+        outSec.appendChild(renderDiffTableRowByPlan(oldRow, newRow, colPlan, isHeader, stats));
+        idx++;
+        continue;
+      }
+      const dels = [];
+      const ins = [];
+      while (idx < ops.length && ops[idx].type === "del") {
+        dels.push(ops[idx].value);
+        idx++;
+      }
+      while (idx < ops.length && ops[idx].type === "ins") {
+        ins.push(ops[idx].value);
+        idx++;
+      }
+      const pairs = pairTableRows(dels, ins, colPlan, isHeader);
+      for (const pair of pairs) {
+        if (pair.oldRow && pair.newRow) {
+          outSec.appendChild(renderDiffTableRowByPlan(pair.oldRow, pair.newRow, colPlan, isHeader, stats));
+        } else if (pair.oldRow) {
+          outSec.appendChild(renderSingleTableRowByPlan(pair.oldRow, "del", colPlan, isHeader, stats));
+        } else if (pair.newRow) {
+          outSec.appendChild(renderSingleTableRowByPlan(pair.newRow, "ins", colPlan, isHeader, stats));
+        }
+      }
+    }
+    return outSec;
+  }
+
+  function diffTableElement(oldTable, newTable, stats) {
+    // For tables using colspan/rowspan, preserve strict valid table structure
+    if (hasComplexTableSpans(oldTable) || hasComplexTableSpans(newTable)) {
+      const oldRows = Array.from(oldTable.querySelectorAll("tr"));
+      const newRows = Array.from(newTable.querySelectorAll("tr"));
+      const sameSpanLayout =
+        oldRows.length === newRows.length &&
+        oldRows.every((r, i) => {
+          const oc = getTableRowCells(r);
+          const nc = getTableRowCells(newRows[i]);
+          return (
+            oc.length === nc.length &&
+            oc.every(
+              (c, k) =>
+                (c.getAttribute("colspan") || "1") === (nc[k].getAttribute("colspan") || "1") &&
+                (c.getAttribute("rowspan") || "1") === (nc[k].getAttribute("rowspan") || "1")
+            )
+          );
+        });
+      if (!sameSpanLayout) {
+        const frag = document.createDocumentFragment();
+        frag.appendChild(markWholeNode(oldTable, "del", stats));
+        frag.appendChild(markWholeNode(newTable, "ins", stats));
+        return frag;
+      }
+      const shell = newTable.cloneNode(false);
+      shell.appendChild(diffChildNodes(oldTable, newTable, stats));
+      return shell;
+    }
+
+    const oldHdrRow = getTableHeaderRow(oldTable);
+    const newHdrRow = getTableHeaderRow(newTable);
+    const oldHdrCells = oldHdrRow ? getTableRowCells(oldHdrRow) : [];
+    const newHdrCells = newHdrRow ? getTableRowCells(newHdrRow) : [];
+    let colPlan = [];
+    if (oldHdrCells.length > 0 && newHdrCells.length > 0) {
+      if (tableHasHeaderRow(oldTable) && tableHasHeaderRow(newTable)) {
+        colPlan = buildColumnPlan(oldHdrCells, newHdrCells);
+      } else {
+        // Headerless HTML table: align columns positionally instead of treating row 1 data as column names
+        const maxCols = Math.max(oldHdrCells.length, newHdrCells.length);
+        for (let c = 0; c < maxCols; c++) {
+          colPlan.push({
+            oldIdx: c < oldHdrCells.length ? c : -1,
+            newIdx: c < newHdrCells.length ? c : -1,
+          });
+        }
+      }
+    }
+
+    if (colPlan.length === 0) {
+      const shell = newTable.cloneNode(false);
+      shell.appendChild(diffChildNodes(oldTable, newTable, stats));
+      return shell;
+    }
+
+    const outTable = newTable.cloneNode(false);
+
+    const oldCaption = oldTable.querySelector(":scope > caption");
+    const newCaption = newTable.querySelector(":scope > caption");
+    if (oldCaption && newCaption) {
+      outTable.appendChild(
+        canonicalHtml(oldCaption.outerHTML) === canonicalHtml(newCaption.outerHTML)
+          ? newCaption.cloneNode(true)
+          : diffInlineElements(oldCaption, newCaption, stats)
+      );
+    } else if (oldCaption) {
+      outTable.appendChild(markWholeNode(oldCaption, "del", stats));
+    } else if (newCaption) {
+      outTable.appendChild(markWholeNode(newCaption, "ins", stats));
+    }
+
+    const oldThead = oldTable.querySelector(":scope > thead");
+    const newThead = newTable.querySelector(":scope > thead");
+    if (oldThead || newThead) {
+      outTable.appendChild(diffTableSection(oldThead, newThead, colPlan, true, stats));
+    }
+
+    const oldTbodies = Array.from(oldTable.querySelectorAll(":scope > tbody"));
+    const newTbodies = Array.from(newTable.querySelectorAll(":scope > tbody"));
+    const maxBodies = Math.max(oldTbodies.length, newTbodies.length);
+    for (let b = 0; b < maxBodies; b++) {
+      outTable.appendChild(diffTableSection(oldTbodies[b] || null, newTbodies[b] || null, colPlan, false, stats));
+    }
+
+    const oldTfoot = oldTable.querySelector(":scope > tfoot");
+    const newTfoot = newTable.querySelector(":scope > tfoot");
+    if (oldTfoot || newTfoot) {
+      outTable.appendChild(diffTableSection(oldTfoot, newTfoot, colPlan, false, stats));
+    }
+
+    return outTable;
+  }
+
+  /* --------------------------------------------------------------------------
+     Tabbed Block Diff Engine (pymdownx.tabbed: alternate_style true & false)
+     -------------------------------------------------------------------------- */
+  function extractTabbedItems(tabSet) {
+    const labelsWrap = tabSet.querySelector(":scope > .tabbed-labels");
+    const contentWrap = tabSet.querySelector(":scope > .tabbed-content");
+    if (labelsWrap && contentWrap) {
+      const labels = Array.from(labelsWrap.querySelectorAll(":scope > label"));
+      const blocks = Array.from(contentWrap.querySelectorAll(":scope > .tabbed-block"));
+      const count = Math.max(labels.length, blocks.length);
+      const items = [];
+      for (let i = 0; i < count; i++) {
+        items.push({
+          labelText: labels[i] ? (labels[i].textContent || "").trim() : `Tab ${i + 1}`,
+          blockEl: blocks[i] || null,
+        });
+      }
+      return items;
+    }
+
+    // Legacy pymdownx.tabbed (alternate_style: false)
+    const directLabels = Array.from(tabSet.querySelectorAll(":scope > label"));
+    const directContents = Array.from(tabSet.querySelectorAll(":scope > .tabbed-content"));
+    const count = Math.max(directLabels.length, directContents.length);
+    const items = [];
+    for (let i = 0; i < count; i++) {
+      items.push({
+        labelText: directLabels[i] ? (directLabels[i].textContent || "").trim() : `Tab ${i + 1}`,
+        blockEl: directContents[i] || null,
+      });
+    }
+    return items;
+  }
+
+  function diffTabbedSetElement(oldSet, newSet, stats) {
+    const oldItems = extractTabbedItems(oldSet);
+    const newItems = extractTabbedItems(newSet);
+    if (oldItems.length === 0 && newItems.length === 0) {
+      return newSet.cloneNode(true);
+    }
+
+    // Keep intact interactive tabbed-set if all labels & canonical contents are identical (e.g. only IDs shifted)
+    if (
+      oldItems.length === newItems.length &&
+      oldItems.every((o, i) => {
+        const n = newItems[i];
+        return (
+          o.labelText === n.labelText &&
+          canonicalHtml(o.blockEl ? o.blockEl.innerHTML : "") ===
+            canonicalHtml(n.blockEl ? n.blockEl.innerHTML : "")
+        );
+      })
+    ) {
+      return newSet.cloneNode(true);
+    }
+
+    const ops = diffSequence(oldItems, newItems, (a, b) => a.labelText === b.labelText, (it) => it.labelText);
+    const wrap = document.createElement("div");
+    wrap.className = "vdiff-tabbed-diff";
+
+    function appendTabCard(titleHtml, badgeCls, badgeText, bodyNode, panelModCls, isHunk) {
+      const card = document.createElement("div");
+      card.className = "vdiff-tabbed-item" + (panelModCls ? ` ${panelModCls}` : "");
+      if (isHunk) card.setAttribute("data-vdiff-hunk", "1");
+
+      const header = document.createElement("div");
+      header.className = "vdiff-tabbed-item-header";
+      header.innerHTML = `<span class="vdiff-tabbed-item-title">${titleHtml}</span><span class="vdiff-badge ${badgeCls}">${badgeText}</span>`;
+      card.appendChild(header);
+
+      const body = document.createElement("div");
+      body.className = "vdiff-tabbed-item-body";
+      if (bodyNode) body.appendChild(bodyNode);
+      card.appendChild(body);
+      wrap.appendChild(card);
+    }
+
+    function cloneBlockChildren(blockEl) {
+      const frag = document.createDocumentFragment();
+      if (!blockEl) return frag;
+      for (const child of blockEl.childNodes) {
+        frag.appendChild(child.cloneNode(true));
+      }
+      return frag;
+    }
+
+    let idx = 0;
+    while (idx < ops.length) {
+      if (ops[idx].type === "equal") {
+        const oldItem = oldItems[ops[idx].oldIndex];
+        const newItem = newItems[ops[idx].newIndex];
+        const oldHtml = canonicalHtml(oldItem.blockEl ? oldItem.blockEl.innerHTML : "");
+        const newHtml = canonicalHtml(newItem.blockEl ? newItem.blockEl.innerHTML : "");
+        if (oldHtml === newHtml) {
+          appendTabCard(
+            escapeHtml(newItem.labelText),
+            "vdiff-badge--unchanged",
+            "変更なし",
+            cloneBlockChildren(newItem.blockEl),
+            "",
+            false
+          );
+        } else {
+          const diffFrag =
+            oldItem.blockEl && newItem.blockEl
+              ? diffChildNodes(oldItem.blockEl, newItem.blockEl, stats)
+              : cloneBlockChildren(newItem.blockEl);
+          appendTabCard(
+            escapeHtml(newItem.labelText),
+            "vdiff-badge--modified",
+            "変更",
+            diffFrag,
+            "vdiff-tabbed-item--mod",
+            false
+          );
+        }
+        idx++;
+        continue;
+      }
+
+      const dels = [];
+      const ins = [];
+      while (idx < ops.length && ops[idx].type === "del") {
+        dels.push(ops[idx].value);
+        idx++;
+      }
+      while (idx < ops.length && ops[idx].type === "ins") {
+        ins.push(ops[idx].value);
+        idx++;
+      }
+
+      let jStart = 0;
+      for (let i = 0; i < dels.length; i++) {
+        let bestJ = -1;
+        let bestScore = -1;
+        for (let j = jStart; j < ins.length; j++) {
+          const oldText = dels[i].blockEl ? dels[i].blockEl.textContent : "";
+          const newText = ins[j].blockEl ? ins[j].blockEl.textContent : "";
+          const score = Math.max(
+            textSimilarity(dels[i].labelText, ins[j].labelText),
+            textSimilarity(oldText, newText)
+          );
+          if (score >= 0.3 && score > bestScore) {
+            bestScore = score;
+            bestJ = j;
+          }
+        }
+        if (bestJ !== -1) {
+          for (let k = jStart; k < bestJ; k++) {
+            stats.ins++;
+            appendTabCard(
+              escapeHtml(ins[k].labelText),
+              "vdiff-badge--added",
+              "追加",
+              cloneBlockChildren(ins[k].blockEl),
+              "vdiff-tabbed-item--ins",
+              true
+            );
+          }
+          const titleHtml = `<del class="vdiff-del">${escapeHtml(dels[i].labelText)}</del> → <ins class="vdiff-ins">${escapeHtml(ins[bestJ].labelText)}</ins>`;
+          stats.ins++;
+          stats.del++;
+          const diffFrag =
+            dels[i].blockEl && ins[bestJ].blockEl
+              ? diffChildNodes(dels[i].blockEl, ins[bestJ].blockEl, stats)
+              : cloneBlockChildren(ins[bestJ].blockEl);
+          appendTabCard(titleHtml, "vdiff-badge--modified", "タブ名変更", diffFrag, "vdiff-tabbed-item--mod", true);
+          jStart = bestJ + 1;
+        } else {
+          stats.del++;
+          appendTabCard(
+            escapeHtml(dels[i].labelText),
+            "vdiff-badge--deleted",
+            "削除",
+            cloneBlockChildren(dels[i].blockEl),
+            "vdiff-tabbed-item--del",
+            true
+          );
+        }
+      }
+      for (let k = jStart; k < ins.length; k++) {
+        stats.ins++;
+        appendTabCard(
+          escapeHtml(ins[k].labelText),
+          "vdiff-badge--added",
+          "追加",
+          cloneBlockChildren(ins[k].blockEl),
+          "vdiff-tabbed-item--ins",
+          true
+        );
+      }
+    }
+
+    return wrap;
+  }
+
   function diffPairedElements(oldEl, newEl, stats) {
+    if (oldEl.nodeType === Node.TEXT_NODE && newEl.nodeType === Node.TEXT_NODE) {
+      return diffTextNodes(oldEl, newEl, stats);
+    }
+
     if (isMermaidEl(oldEl) && isMermaidEl(newEl)) {
       return buildMermaidDiffElement(oldEl, newEl, stats);
     }
@@ -1450,6 +2291,9 @@
     const oldImg = extractSingleImage(oldEl);
     const newImg = extractSingleImage(newEl);
     if (oldImg && newImg) {
+      if (resolveAssetUrl(oldImg) === resolveAssetUrl(newImg)) {
+        return newEl.cloneNode(true);
+      }
       return buildImageDiffElement(oldImg, newImg, stats);
     }
 
@@ -1457,26 +2301,23 @@
       return buildCodeBlockDiffElement(oldEl, newEl, stats);
     }
 
-    if (oldEl.tagName === "TR" && newEl.tagName === "TR") {
-      const oldCells = Array.from(oldEl.children);
-      const newCells = Array.from(newEl.children);
-      if (oldCells.length === newCells.length) {
-        const tr = newEl.cloneNode(false);
-        for (let c = 0; c < newCells.length; c++) {
-          if (oldCells[c].outerHTML === newCells[c].outerHTML) {
-            tr.appendChild(newCells[c].cloneNode(true));
-          } else {
-            tr.appendChild(diffInlineElements(oldCells[c], newCells[c], stats));
-          }
-        }
-        return tr;
-      }
+    if (isDataTableEl(oldEl) && isDataTableEl(newEl)) {
+      return diffTableElement(oldEl, newEl, stats);
     }
 
-    if (
-      CONTAINER_TAGS.has(newEl.tagName) ||
-      (newEl.tagName === "LI" && (hasBlockChildren(oldEl) || hasBlockChildren(newEl)))
-    ) {
+    if (isTabbedSetEl(oldEl) && isTabbedSetEl(newEl)) {
+      return diffTabbedSetElement(oldEl, newEl, stats);
+    }
+
+    if (oldEl.tagName === "TR" && newEl.tagName === "TR") {
+      return diffTableRowFallback(oldEl, newEl, stats);
+    }
+
+    if ((oldEl.tagName === "TD" || oldEl.tagName === "TH") && oldEl.tagName === newEl.tagName) {
+      return diffTableCell(oldEl, newEl, stats);
+    }
+
+    if (CONTAINER_TAGS.has(newEl.tagName) || hasBlockChildren(oldEl) || hasBlockChildren(newEl)) {
       const shell = newEl.cloneNode(false);
       shell.appendChild(diffChildNodes(oldEl, newEl, stats));
       return shell;
@@ -1519,7 +2360,12 @@
     const frag = document.createDocumentFragment();
     const oldNodes = getSignificantChildren(oldParent);
     const newNodes = getSignificantChildren(newParent);
-    const ops = diffSequence(oldNodes, newNodes, (a, b) => nodeSignature(a) === nodeSignature(b));
+    const ops = diffSequence(
+      oldNodes,
+      newNodes,
+      (a, b) => nodeSignature(a) === nodeSignature(b),
+      nodeSignature
+    );
 
     let idx = 0;
     while (idx < ops.length) {
@@ -1554,16 +2400,75 @@
     return frag;
   }
 
+  function enhanceRenderedDiffDom(root) {
+    if (!root) return;
+
+    // 1. Hydrate versioned image assets
+    hydrateVersionedImages(root);
+
+    // 2. Wrap content tables in Material's native scrollwrap/table container (keeps table:not([class]) intact)
+    root.querySelectorAll("table").forEach((tbl) => {
+      if (!isDataTableEl(tbl)) return;
+      if (tbl.closest(".md-typeset__table")) return;
+      if (tbl.closest(".vdiff-diagram-card")) return;
+      const scroll = document.createElement("div");
+      scroll.className = "md-typeset__scrollwrap vdiff-table-scroll";
+      const inner = document.createElement("div");
+      inner.className = "md-typeset__table";
+      tbl.parentNode.insertBefore(scroll, tbl);
+      inner.appendChild(tbl);
+      scroll.appendChild(inner);
+    });
+
+    // 3. Auto-open collapsible <details> blocks that contain diffs so changes are visible and jumpable
+    root.querySelectorAll("details").forEach((det) => {
+      if (det.querySelector("[data-vdiff-hunk='1']")) {
+        det.setAttribute("open", "");
+      }
+    });
+
+    // 4. Re-index radio IDs/names on intact .tabbed-set blocks so tab switching works without ID collisions
+    root.querySelectorAll(".tabbed-set").forEach((tabSet) => {
+      const seq = ++tabbedRenderSeq;
+      const groupName = `vdiff-tab-${seq}`;
+      const inputs = Array.from(tabSet.querySelectorAll(":scope > input[type='radio']"));
+      const labelsWrap = tabSet.querySelector(":scope > .tabbed-labels");
+      const labels = labelsWrap
+        ? Array.from(labelsWrap.querySelectorAll(":scope > label"))
+        : Array.from(tabSet.querySelectorAll(":scope > label"));
+      let hasChecked = false;
+      inputs.forEach((inp, i) => {
+        const newId = `${groupName}-${i + 1}`;
+        inp.setAttribute("id", newId);
+        inp.setAttribute("name", groupName);
+        if (inp.hasAttribute("checked")) hasChecked = true;
+        if (labels[i]) labels[i].setAttribute("for", newId);
+      });
+      if (!hasChecked && inputs[0]) {
+        inputs[0].setAttribute("checked", "checked");
+        inputs[0].checked = true;
+      }
+    });
+  }
+
   function diffRenderedHtml(oldHtml, newHtml) {
     const parser = new DOMParser();
-    const oldRoot = parser.parseFromString(`<div>${oldHtml || ""}</div>`, "text/html").body.firstChild;
-    const newRoot = parser.parseFromString(`<div>${newHtml || ""}</div>`, "text/html").body.firstChild;
-    const stats = { ins: 0, del: 0 };
-    const frag = diffChildNodes(oldRoot, newRoot, stats);
     const wrapper = document.createElement("div");
     wrapper.className = "vdiff-rendered";
+    const stats = { ins: 0, del: 0 };
+
+    if (canonicalHtml(oldHtml || "") === canonicalHtml(newHtml || "")) {
+      const newRoot = parser.parseFromString(newHtml || "", "text/html").body;
+      while (newRoot.firstChild) wrapper.appendChild(newRoot.firstChild);
+      enhanceRenderedDiffDom(wrapper);
+      return { element: wrapper, stats };
+    }
+
+    const oldRoot = parser.parseFromString(oldHtml || "", "text/html").body;
+    const newRoot = parser.parseFromString(newHtml || "", "text/html").body;
+    const frag = diffChildNodes(oldRoot, newRoot, stats);
     wrapper.appendChild(frag);
-    hydrateVersionedImages(wrapper);
+    enhanceRenderedDiffDom(wrapper);
     return { element: wrapper, stats };
   }
 
@@ -1595,7 +2500,17 @@
     );
   }
 
-  function buildRepoLinks(repoUrl, baseVer, targetVer, pagePath) {
+  let activeThemeObserver = null;
+
+  function normalizeMarkdownForCompare(md) {
+    return (md || "")
+      .replace(/^\uFEFF/, "")
+      .replace(/\r\n/g, "\n")
+      .replace(/\r/g, "\n")
+      .replace(/\n$/, "");
+  }
+
+  function buildRepoLinks(repoUrl, baseVer, targetVer, pagePath, docsRel) {
     if (!repoUrl) return "";
     const isGitHub = /github\.com/i.test(repoUrl);
     const serviceName = isGitHub ? "リポジトリ" : "Gitea";
@@ -1611,9 +2526,12 @@
     }
 
     if (!targetVer.is_working_tree && pagePath) {
+      const cleanDocsRel = (docsRel === undefined || docsRel === null ? "docs" : String(docsRel)).replace(/^\/+|\/+$/g, "");
+      const repoFilePath = cleanDocsRel && cleanDocsRel !== "." ? `${cleanDocsRel}/${pagePath}` : pagePath;
+      const encodedFilePath = repoFilePath.split("/").map(encodeURIComponent).join("/");
       const fileUrl = isGitHub
-        ? `${repoUrl}/blob/${targetVer.sha}/docs/${pagePath}`
-        : `${repoUrl}/src/commit/${targetVer.sha}/docs/${pagePath}`;
+        ? `${repoUrl}/blob/${targetVer.sha}/${encodedFilePath}`
+        : `${repoUrl}/src/commit/${targetVer.sha}/${encodedFilePath}`;
       parts.push(
         `<a class="vdiff-btn" href="${escapeHtml(fileUrl)}" target="_blank" rel="noopener noreferrer">${serviceName} で新バージョンを表示 ↗</a>`
       );
@@ -1643,32 +2561,16 @@
       baseSha: "",
       targetSha: "",
       pagePath: params.get("page") || "",
+      pagePinned: Boolean(params.get("page")),
       hunkIndex: -1,
     };
 
     const paramTo = resolveVersionRef(versions, params.get("to"));
     const paramFrom = resolveVersionRef(versions, params.get("from"));
 
-    if (paramTo) {
-      state.targetSha = paramTo.sha;
-    } else {
-      state.targetSha = versions[0].sha;
-    }
-
-    if (paramFrom) {
-      state.baseSha = paramFrom.sha;
-    } else if (!versions[0].is_working_tree && taggedVersions.length >= 2) {
-      state.targetSha = taggedVersions[0].sha;
-      state.baseSha = taggedVersions[1].sha;
-    } else if (versions.length >= 2) {
-      state.baseSha = versions[1].sha;
-    } else {
-      state.baseSha = versions[0].sha;
-    }
-
     function getFilteredVersions() {
       if (!state.tagsOnly) return versions;
-      const filtered = versions.filter((v) => v.tags && v.tags.length > 0);
+      const filtered = versions.filter((v) => !v.is_working_tree && v.tags && v.tags.length > 0);
       return filtered.length >= 2 ? filtered : versions;
     }
 
@@ -1683,20 +2585,6 @@
     function getPageTitle(path) {
       const found = (data.pages || []).find((p) => p.path === path);
       return found ? found.title : path;
-    }
-
-    function syncUrl() {
-      try {
-        const baseVer = getVersion(state.baseSha);
-        const targetVer = getVersion(state.targetSha);
-        const nextParams = new URLSearchParams();
-        nextParams.set("from", (baseVer.tags && baseVer.tags[0]) || baseVer.short_sha);
-        nextParams.set("to", (targetVer.tags && targetVer.tags[0]) || targetVer.short_sha);
-        if (state.pagePath) nextParams.set("page", state.pagePath);
-        nextParams.set("mode", state.mode);
-        const newUrl = `${window.location.pathname}?${nextParams.toString()}`;
-        window.history.replaceState(null, "", newUrl);
-      } catch (_) {}
     }
 
     function computeChangedFiles(baseVer, targetVer) {
@@ -1722,11 +2610,14 @@
           const oldBlob = getBlob(oldBlobSha);
           const newBlob = getBlob(newBlobSha);
           const mdChanged =
-            oldBlob.markdown.replace(/\r\n/g, "\n") !== newBlob.markdown.replace(/\r\n/g, "\n");
-          const htmlChanged = oldBlob.html !== newBlob.html;
-          if (mdChanged || htmlChanged) {
+            normalizeMarkdownForCompare(oldBlob.markdown) !==
+            normalizeMarkdownForCompare(newBlob.markdown);
+          const lineStats = mdChanged ? computeLineStats(oldBlob.markdown, newBlob.markdown) : { ins: 0, del: 0 };
+          const hasLineDiff = lineStats.ins > 0 || lineStats.del > 0;
+          const htmlChanged = canonicalHtml(oldBlob.html) !== canonicalHtml(newBlob.html);
+          if (hasLineDiff || htmlChanged) {
             status = "modified";
-            stats = mdChanged ? computeLineStats(oldBlob.markdown, newBlob.markdown) : { ins: 1, del: 1 };
+            stats = hasLineDiff ? lineStats : { ins: 1, del: 1 };
           }
         }
         items.push({ path, title: getPageTitle(path), status, stats, oldBlobSha, newBlobSha });
@@ -1734,13 +2625,67 @@
       return items;
     }
 
+    if (paramTo) {
+      state.targetSha = paramTo.sha;
+    } else if (!paramFrom && !versions[0].is_working_tree && taggedVersions.length >= 2) {
+      state.targetSha = taggedVersions[0].sha;
+    } else {
+      state.targetSha = versions[0].sha;
+    }
+
+    if (paramFrom) {
+      state.baseSha = paramFrom.sha;
+    } else if (!paramTo && !versions[0].is_working_tree && taggedVersions.length >= 2) {
+      state.baseSha = taggedVersions[1].sha;
+    } else if (versions.length >= 2) {
+      const targetIdx = Math.max(
+        0,
+        versions.findIndex((v) => v.sha === state.targetSha)
+      );
+      let chosenBase = versions[Math.min(targetIdx + 1, versions.length - 1)].sha;
+      // If latest commits have identical docs (e.g. CSS/JS-only commit), prefer the nearest commit with real doc diffs
+      if (!paramTo && !versions[0].is_working_tree) {
+        const targetVerObj = getVersion(state.targetSha);
+        for (let idx = targetIdx + 1; idx < versions.length; idx++) {
+          if (computeChangedFiles(versions[idx], targetVerObj).some((f) => f.status !== "unchanged")) {
+            chosenBase = versions[idx].sha;
+            break;
+          }
+        }
+      }
+      state.baseSha = chosenBase;
+    } else {
+      state.baseSha = versions[0].sha;
+    }
+
+    function syncUrl() {
+      try {
+        const baseVer = getVersion(state.baseSha);
+        const targetVer = getVersion(state.targetSha);
+        const nextParams = new URLSearchParams();
+        nextParams.set(
+          "from",
+          baseVer.is_working_tree ? baseVer.short_sha : (baseVer.tags && baseVer.tags[0]) || baseVer.short_sha
+        );
+        nextParams.set(
+          "to",
+          targetVer.is_working_tree ? targetVer.short_sha : (targetVer.tags && targetVer.tags[0]) || targetVer.short_sha
+        );
+        if (state.pagePath) nextParams.set("page", state.pagePath);
+        nextParams.set("mode", state.mode);
+        const newUrl = `${window.location.pathname}?${nextParams.toString()}`;
+        window.history.replaceState(null, "", newUrl);
+      } catch (_) {}
+    }
+
     function render() {
       const visibleVersions = getFilteredVersions();
-      if (!visibleVersions.some((v) => v.sha === state.baseSha)) {
-        state.baseSha = visibleVersions[Math.min(1, visibleVersions.length - 1)].sha;
-      }
       if (!visibleVersions.some((v) => v.sha === state.targetSha)) {
         state.targetSha = visibleVersions[0].sha;
+      }
+      if (!visibleVersions.some((v) => v.sha === state.baseSha)) {
+        const alt = visibleVersions.find((v) => v.sha !== state.targetSha) || visibleVersions[0];
+        state.baseSha = alt.sha;
       }
 
       const baseVer = getVersion(state.baseSha);
@@ -1748,7 +2693,11 @@
       const fileItems = computeChangedFiles(baseVer, targetVer);
       const changedItems = fileItems.filter((f) => f.status !== "unchanged");
 
-      if (!state.pagePath || !fileItems.some((f) => f.path === state.pagePath)) {
+      const currentItem = fileItems.find((f) => f.path === state.pagePath) || null;
+      if (
+        !currentItem ||
+        (!state.pagePinned && !state.showUnchangedFiles && currentItem.status === "unchanged" && changedItems.length > 0)
+      ) {
         state.pagePath = (changedItems[0] || fileItems[0] || {}).path || "";
       }
 
@@ -1791,14 +2740,14 @@
               .join("")
           : '<span style="color: var(--vdiff-muted); font-size: 0.76rem;">選択した2つのバージョン間にドキュメントの差分はありません。</span>';
 
-      const repoLinksHtml = buildRepoLinks(data.gitea_repo_url, baseVer, targetVer, state.pagePath);
+      const repoLinksHtml = buildRepoLinks(data.gitea_repo_url, baseVer, targetVer, state.pagePath, data.docs_rel);
       const giteaHintHtml = !data.gitea_configured
         ? `<span style="color: var(--vdiff-muted); font-size: 0.7rem;">※ <code>mkdocs.yml</code> の <code>extra.version_diff.gitea_repo_url</code> を設定すると Gitea 比較画面へ直接リンクできます</span>`
         : "";
 
       let diffNode = null;
       let diffHtml = "";
-      let visualStats = activeFile ? activeFile.stats : { ins: 0, del: 0 };
+      let visualStats = { ins: 0, del: 0 };
 
       if (!activeFile) {
         diffHtml = '<div class="vdiff-empty-state">表示できるドキュメントがありません。</div>';
@@ -1808,8 +2757,10 @@
         visualStats = res.stats;
       } else if (state.mode === "unified") {
         diffHtml = renderUnifiedDiff(oldBlob.markdown, newBlob.markdown, state.contextOnly);
+        visualStats = computeLineStats(oldBlob.markdown, newBlob.markdown);
       } else {
         diffHtml = renderSideBySideDiff(oldBlob.markdown, newBlob.markdown, state.contextOnly);
+        visualStats = computeLineStats(oldBlob.markdown, newBlob.markdown);
       }
 
       const unitLabel = state.mode === "rendered" ? "箇所" : "行";
@@ -1893,7 +2844,9 @@
       }
 
       state.hunkIndex = -1;
-      const hunks = Array.from(viewerEl.querySelectorAll("[data-vdiff-hunk='1']"));
+      const hunks = Array.from(viewerEl.querySelectorAll("[data-vdiff-hunk='1']")).filter(
+        (el) => !el.closest(".vdiff-diagram-pane")
+      );
 
       function jumpHunk(delta) {
         if (hunks.length === 0) return;
@@ -1916,12 +2869,14 @@
 
       container.querySelector("#vdiff-base").addEventListener("change", (e) => {
         state.baseSha = e.target.value;
+        state.pagePinned = false;
         syncUrl();
         render();
       });
 
       container.querySelector("#vdiff-target").addEventListener("change", (e) => {
         state.targetSha = e.target.value;
+        state.pagePinned = false;
         syncUrl();
         render();
       });
@@ -1930,12 +2885,14 @@
         const tmp = state.baseSha;
         state.baseSha = state.targetSha;
         state.targetSha = tmp;
+        state.pagePinned = false;
         syncUrl();
         render();
       });
 
       container.querySelector("#vdiff-tags-only").addEventListener("change", (e) => {
         state.tagsOnly = e.target.checked;
+        state.pagePinned = false;
         render();
       });
 
@@ -1955,6 +2912,7 @@
       container.querySelectorAll(".vdiff-file-pill").forEach((btn) => {
         btn.addEventListener("click", () => {
           state.pagePath = btn.getAttribute("data-page");
+          state.pagePinned = true;
           syncUrl();
           render();
         });
@@ -1971,14 +2929,25 @@
       syncUrl();
     }
 
-    // Re-render Mermaid diagrams if user toggles Material light/dark mode
+    // Re-render Mermaid diagrams if user toggles Material light/dark mode (disconnect previous observer on re-mount)
+    if (activeThemeObserver) {
+      activeThemeObserver.disconnect();
+      activeThemeObserver = null;
+    }
     if (typeof MutationObserver === "function" && document.body) {
-      const themeObserver = new MutationObserver(() => {
+      activeThemeObserver = new MutationObserver(() => {
+        if (!container.isConnected) {
+          if (activeThemeObserver) {
+            activeThemeObserver.disconnect();
+            activeThemeObserver = null;
+          }
+          return;
+        }
         if (state.mode === "rendered") {
           render();
         }
       });
-      themeObserver.observe(document.body, {
+      activeThemeObserver.observe(document.body, {
         attributes: true,
         attributeFilter: ["data-md-color-scheme"],
       });
@@ -1998,16 +2967,30 @@
     if (relUrl.startsWith(baseUrl.pathname)) {
       relUrl = relUrl.slice(baseUrl.pathname.length);
     }
-    relUrl = relUrl.replace(/^\/+/, "").replace(/index\.html$/, "");
+    try {
+      relUrl = decodeURIComponent(relUrl);
+    } catch (_) {}
+    if (typeof relUrl.normalize === "function") {
+      relUrl = relUrl.normalize("NFC");
+    }
+    relUrl = relUrl.replace(/^\/+/, "");
+    const relNoIndex = relUrl.replace(/index\.html$/, "");
 
-    const docPath = (data.url_to_doc || {})[relUrl];
+    const map = data.url_to_doc || {};
+    const docPath =
+      map[relNoIndex] ||
+      map[relUrl] ||
+      (relNoIndex && !relNoIndex.endsWith("/") ? map[relNoIndex + "/"] : null) ||
+      (relUrl.endsWith(".html") ? map[relUrl.replace(/\.html$/, "/")] : null) ||
+      null;
     if (!docPath) return;
 
+    const diffPage = data.use_directory_urls === false ? "version-diff.html" : "version-diff/";
     const bar = document.createElement("div");
     bar.className = "vdiff-page-action-bar";
     const link = document.createElement("a");
     link.className = "vdiff-page-action";
-    link.href = `${base}/version-diff/?page=${encodeURIComponent(docPath)}`;
+    link.href = `${base}/${diffPage}?page=${encodeURIComponent(docPath)}`;
     link.textContent = "⇄ このページのバージョン差分を比較";
     bar.appendChild(link);
     article.insertBefore(bar, article.firstChild);
