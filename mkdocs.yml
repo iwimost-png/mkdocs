@@ -64,11 +64,27 @@ markdown_extensions:
       alternate_style: true
   - pymdownx.tasklist:
       custom_checkbox: true
+  # ~~取り消し線~~ （WYSIWYG エディタの取り消し線ボタンで使用）
+  - pymdownx.tilde:
+      subscript: false
 
 hooks:
+  # mkdocs serve 中のみ、ブラウザ上で編集して .md に反映する WYSIWYG エディタを有効化
+  - hooks/wysiwyg_editor.py
   - hooks/version_history.py
 
 extra:
+  wysiwyg_editor:
+    # mkdocs serve 時のみ有効（mkdocs build では何も埋め込まれません）
+    enabled: true
+    # 編集 API のポート（0 = 空きポートを自動選択）
+    port: 0
+    # 貼り付け・挿入した画像の保存先（docs_dir からの相対パス）
+    image_dir: images
+    # エディタからの Git コミットを許可する
+    git_commit: true
+    # リンクチェックで外部 URL も確認する
+    external_link_check: true
   version_diff:
     # Gitea で運用する場合はリポジトリ URL を設定すると比較画面への直接リンクが表示されます
     # gitea_repo_url: https://gitea.example.com/owner/repo

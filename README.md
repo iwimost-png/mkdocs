@@ -7,6 +7,7 @@ MkDocs と Material for MkDocs を使用したドキュメントサイトの動�
 
 - `mkdocs.yml` — MkDocs / Material for MkDocs 設定ファイル
 - `hooks/version_history.py` — ビルド時に Git 履歴・事前レンダリング HTML を `site/assets/version-history.json` へ出力するフック
+- `hooks/wysiwyg_editor.py` / `tools/mkdocs_wysiwyg/` — `mkdocs serve` 中にブラウザ上で Word のように編集して `.md` へ反映する WYSIWYG エディタ（詳細: [`tools/mkdocs_wysiwyg/README.md`](tools/mkdocs_wysiwyg/README.md)）
 - `docs/version-diff.md` — バージョン比較ページ
 - `docs/javascripts/version-diff.js` / `docs/stylesheets/version-diff.css` — レンダリング差分・ソース差分（Unified / Side-by-Side）ビューア
 - `.gitea/workflows/build-docs.yml` — Gitea Actions 用ビルドワークフロー（`fetch-depth: 0` 設定済み）
@@ -26,6 +27,12 @@ MkDocs と Material for MkDocs を使用したドキュメントサイトの動�
 ```
 
 起動後、上部タブの **「バージョン比較」**（`http://127.0.0.1:8000/version-diff/`）を開くと、サンプルタグ（`v1.0.0` / `v1.1.0` / `v2.0.0`）間の色付き差分を確認できます。
+
+### ブラウザ上での WYSIWYG 編集
+
+`mkdocs serve` 起動中に任意のページを開くと、右下に **「✏️ 編集」「VS Code」「Git」** のボタンが表示されます。
+「✏️ 編集」（または `Ctrl+E`）を押すと実際の Material テーマの見た目のまま編集でき、保存時には編集したブロックだけを Markdown に変換して `.md` ファイルへ反映します。`mkdocs build` 実行時には編集 UI やマーカーは一切出力されません。
+設定オプション・ショートカット・他プロジェクトへの流用手順は [`tools/mkdocs_wysiwyg/README.md`](tools/mkdocs_wysiwyg/README.md) を参照してください。
 
 ### Gitea リポジトリとの連携
 
