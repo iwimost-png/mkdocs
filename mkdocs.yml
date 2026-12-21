@@ -105,6 +105,7 @@ nav:
   - ガイド:
       - はじめに: guide/getting-started.md
       - Markdown 表現サンプル: guide/markdown-samples.md
+      - WYSIWYG エディタ動作確認: guide/wysiwyg-editor-demo.md
       - Gitea バージョン比較ガイド: guide/gitea-version-diff.md
   - リファレンス:
       - 設定と構成: reference/configuration.md
